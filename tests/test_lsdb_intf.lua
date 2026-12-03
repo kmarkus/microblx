@@ -106,6 +106,7 @@ local _lsdb_blk
 local _bus
 local _proxy
 local _pm_proxy
+local _dbus_pids = {}
 
 function TestLsdbIntf:setUp()
    if not lsdb_available then
@@ -124,9 +125,11 @@ function TestLsdbIntf:tearDown()
    _bus = nil
    _proxy = nil
    _pm_proxy = nil
+   for _, pid in ipairs(_dbus_pids) do os.execute("kill " .. pid .. " 2>/dev/null") end
+   _dbus_pids = {}
 end
 
-local function create_node(ndname)
+local function create_node(ndname, bustype)
    local nd = ubx.node_create(ndname, { loglevel=7 })
    ubx.load_module(nd, "stdtypes")
    ubx.load_module(nd, "lfrb")
@@ -135,7 +138,7 @@ local function create_node(ndname)
    local blk = lbutil.create(nd, "lsdb-intf", "lsdb0", "active", { period=100 })
    assert_not_nil(blk)
 
-   local bus = lsdb.open('default')
+   local bus = lsdb.open(bustype or 'default')
    local proxy    = lsdb.proxy.new(bus, fmt(UBX_SRV, ndname), UBX_PATH, UBX_INTF)
    local pm_proxy = lsdb.proxy.new(bus, fmt(UBX_SRV, ndname), UBX_PATH, UBX_PM_INTF)
    return nd, blk, bus, proxy, pm_proxy
@@ -203,6 +206,90 @@ function TestLsdbIntf:test_stop_idle_is_fast_and_restart()
    -- restart: start opens a new bus
    assert_equals(ubx.block_start(_lsdb_blk), 0)
    assert_equals(_proxy.Node, "test_stop")
+end
+
+local ffi = require("ffi")
+pcall(ffi.cdef, [[int setenv(const char*, const char*, int);
+		int unsetenv(const char*);]])
+
+-- count the rtlog messages of lsdb0 and lsdb-intf that contain each of pats
+local function lsdb0_log_counts(pats)
+   local n = {}
+   for i = 1, #pats do n[i] = 0 end
+   local f = assert(io.popen("ubx-log -N -F 2>/dev/null"))
+   for l in f:lines() do
+      if l:find("] lsdb0 ", 1, true) or l:find("] lsdb-intf ", 1, true) then
+	 for i, p in ipairs(pats) do
+	    if l:find(p, 1, true) then n[i] = n[i] + 1 end
+	 end
+      end
+   end
+   f:close()
+   return n
+end
+
+-- start a private bus daemon and point the session and system bus at it
+local function start_dbus_daemon()
+   local f = assert(io.popen("dbus-daemon --session --address=unix:tmpdir=/tmp "
+			     .. "--fork --print-address=1 --print-pid=1"))
+   local addr, pid = f:read("*l"), f:read("*n")
+   f:close()
+   assert_not_nil(pid, "dbus-daemon did not start")
+   _dbus_pids[#_dbus_pids+1] = pid
+   local old = {}
+   for _, k in ipairs{"DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS"} do
+      old[k] = os.getenv(k) or false
+      ffi.C.setenv(k, addr, 1)
+   end
+   local function restore_env()
+      for k, v in pairs(old) do
+	 if v then ffi.C.setenv(k, v, 1) else ffi.C.unsetenv(k) end
+      end
+   end
+   return pid, restore_env
+end
+
+-- the bus daemon is stopped first, as on shutdown: step raises once,
+-- then step and stop are quiet and stop is fast. a restart on a new
+-- daemon brings the interface back.
+function TestLsdbIntf:test_bus_lost()
+   local r = os.execute("command -v ubx-log dbus-daemon >/dev/null 2>&1")
+   luaunit.skipIf(r ~= 0 and r ~= true, "ubx-log or dbus-daemon not found")
+
+   local pid, restore_env = start_dbus_daemon()
+   local ok, e = pcall(function()
+	 -- not the cached default bus: later tests would get the dead one
+	 _nd, _lsdb_blk, _bus, _proxy, _pm_proxy = create_node("test_bus_lost", "user")
+   end)
+   restore_env()
+   assert_true(ok, tostring(e))
+   assert_equals(_proxy.Node, "test_bus_lost")
+
+   local pats = { "connection lost", "calling fun", "releasing name" }
+   local n0 = lsdb0_log_counts(pats)
+   os.execute("kill " .. pid)
+   sleep_ms(500)
+
+   local t0 = now_ms()
+   ubx.block_stop(_lsdb_blk)
+   local dt = now_ms() - t0
+   local n1 = lsdb0_log_counts(pats)
+
+   -- after the loss the thread sleeps a period (100 ms) between steps
+   assert_true(dt < 150, fmt("stop took %.1f ms", dt))
+   assert_equals(n1[1] - n0[1], 1, "connection lost messages")
+   assert_equals(n1[2] - n0[2], 0, "step or stop raised")
+   assert_equals(n1[3] - n0[3], 0, "release_name errors")
+
+   _, restore_env = start_dbus_daemon()
+   ok, e = pcall(function()
+	 assert_equals(ubx.block_start(_lsdb_blk), 0)
+	 _bus = lsdb.open('user')
+	 _proxy = lsdb.proxy.new(_bus, fmt(UBX_SRV, "test_bus_lost"), UBX_PATH, UBX_INTF)
+   end)
+   restore_env()
+   assert_true(ok, tostring(e))
+   assert_equals(_proxy.Node, "test_bus_lost")
 end
 
 -- ctx.bus timers wake the thread without any D-Bus traffic

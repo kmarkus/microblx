@@ -71,6 +71,8 @@ local ctx
 
 -- bus connection and org.ubx.node vtable; set in start(), used by step/stop and plugins
 local bus, vt, ndname, stop_src, stopping
+-- the D-Bus connection is gone: it can not be reopened while running
+local bus_lost
 
 local function vt_errhdl(e, bt, ctx)
    local estr = tostring(e)
@@ -720,6 +722,7 @@ function start(block)
    end
 
    bus = lsdb.open()
+   bus_lost = false
    -- luablock writes stop_fd on stop: leave step. not exit_loop:
    -- sd-event exit closes the bus, which stop still needs
    stop_src = bus:add_io(stop_fd, EPOLLIN, function() stopping = true end)
@@ -753,10 +756,18 @@ function start(block)
    return true
 end
 
--- runs the bus until the block is stopped
+-- runs the bus until the block is stopped or the connection is lost
 function step(block)
+   if bus_lost then return end
    stopping = false
-   repeat bus:run(USEC_INFINITY) until stopping
+   local ok, e = pcall(function()
+	 repeat bus:run(USEC_INFINITY) until stopping
+   end)
+   if ok then return end
+   if lsdb.parse_err(tostring(e)) ~= err.DISCONNECTED then error(e, 0) end
+   bus_lost = true
+   ubx.err(ffi.cast("ubx_block_t*", block).nd, "lsdb-intf",
+	   "D-Bus connection lost, interface down until restart")
 end
 
 function stop(block)
@@ -765,7 +776,7 @@ function stop(block)
    local names = {}
    for name in pairs(plugins_reg) do names[#names+1] = name end
    for _, name in ipairs(names) do do_unload_plugin(name) end
-   bus:release_name(fmt(SERVICE, ndname))
+   if not bus_lost then bus:release_name(fmt(SERVICE, ndname)) end
    bus = nil
    stop_src = nil
 end
