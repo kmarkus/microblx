@@ -171,7 +171,8 @@ local ubx_ffi_headers = {
 }
 
 local ubx_ffi_lib = nil
-local ubx_ffi_libs = { "lib/libubx.so", "lib/libubx.so.0" }
+local ubx_ffi_libs = { "lib/libubx.so", "lib/libubx.so.0",
+		       "lib64/libubx.so", "lib64/libubx.so.0" }
 
 local ubx = nil
 local prefixes = { "/usr", "/usr/local" }
@@ -181,18 +182,27 @@ local core_prefix = nil
 --- Load ubx into the luajit ffi
 local function load_ubx_ffi()
    local function find_core_prefix(pfxs)
-      for _,pf in ipairs(pfxs) do
+      local function has_headers(pf)
 	 local match=true
 	 utils.foreach(
 	    function(f) match = match and utils.file_exists(pf.."/"..f) end, ubx_ffi_headers)
+	 return match
+      end
 
+      for _,pf in ipairs(pfxs) do
 	 local libubx
 	 utils.foreach(
 	    function(l)
 	       if utils.file_exists(pf.."/"..l) then libubx = l end
 	    end, ubx_ffi_libs)
 
-	 if libubx and match == true then return pf, libubx end
+	 if libubx and has_headers(pf) then return pf, libubx end
+      end
+      -- libubx may be in CMAKE_INSTALL_LIBDIR (e.g. lib/<triplet>):
+      -- take the prefix with the headers and leave finding the lib to
+      -- the dynamic linker
+      for _,pf in ipairs(pfxs) do
+	 if has_headers(pf) then return pf, nil end
       end
       utils.stderr("failed to load ubx core under the prefixes\n"..
 		   table.concat(prefixes, '\n'))
@@ -219,7 +229,12 @@ void *malloc(size_t size);
       ffi.cdef(preproc(read_file(core_prefix.."/"..h)))
    end
 
-   ubx = ffi.load(core_prefix.."/"..ubx_ffi_lib)
+   if ubx_ffi_lib then
+      ubx = ffi.load(core_prefix.."/"..ubx_ffi_lib)
+   else
+      local ok, lib = pcall(ffi.load, "ubx")
+      ubx = ok and lib or ffi.load("libubx.so.0")
+   end
 
    setmetatable(M, { __index=function(t,k) return ubx["ubx_"..k] end })
    M.ubx = ubx
