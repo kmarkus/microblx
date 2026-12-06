@@ -356,8 +356,11 @@ int luablock_start(ubx_block_t *b)
 			return -1;
 		}
 #ifdef CONFIG_PTHREAD_SETNAME
-		if (pthread_setname_np(inf->tid, b->name))
-			ubx_err(b, "failed to set thread name to %s", b->name);
+		/* the kernel limits names to 15 chars, setname fails on longer */
+		char tname[16];
+		snprintf(tname, sizeof(tname), "%.15s", b->name);
+		if (pthread_setname_np(inf->tid, tname))
+			ubx_err(b, "failed to set thread name to %s", tname);
 #endif
 		ubx_info(b, "started self-trigger thread, period %d ms", inf->period_ms);
 	}

@@ -1205,4 +1205,23 @@ function TestPtrig:TestCpusetMissing()
    assert_equals(state, ffi.C.BLOCK_STATE_PREINIT)
 end
 
+-- names over the 15 char kernel limit are truncated, not dropped
+function TestPtrig:TestLongThreadName()
+   pcall(ffi.cdef, "int getpid(void);")
+   local nd = ubx.node_create("TestLongThreadName", { loglevel=ffi.C.UBX_LOGLEVEL_CRIT })
+   ubx.load_module(nd, "stdtypes")
+   ubx.load_module(nd, "ptrig")
+   local b = ubx.block_create(nd, "ubx/ptrig", "trig",
+			      { period = { sec=0, usec=1000 },
+				thread_name="ptrig_long_thread_name" })
+   local ret = ubx.block_init(b)
+   local p = io.popen(("cat /proc/%d/task/*/comm"):format(ffi.C.getpid()))
+   local comms = p:read("*a")
+   p:close()
+   ubx.node_rm(nd)
+
+   assert_equals(ret, 0)
+   assert_not_nil(comms:find("ptrig_long_thre\n", 1, true), comms)
+end
+
 if not _RUNNER then os.exit( luaunit.LuaUnit.run() ) end

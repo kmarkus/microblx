@@ -248,10 +248,12 @@ int rtthread_create(ubx_block_t *b, struct rtthread *rt, void *(*fn)(void *))
 	len = cfg_getptr_char(b, "thread_name", &threadname);
 	assert(len>=0);
 
-	threadname = (len > 0) ? threadname : b->name;
+	/* the kernel limits names to 15 chars, setname fails on longer */
+	char tname[16];
+	snprintf(tname, sizeof(tname), "%.15s", (len > 0) ? threadname : b->name);
 
-	if (pthread_setname_np(rt->tid, threadname))
-		ubx_err(b, "failed to set thread_name to %s", threadname);
+	if (pthread_setname_np(rt->tid, tname))
+		ubx_err(b, "failed to set thread_name to %s", tname);
 #endif
 
 	if (rt->cpuset_tasks[0] != '\0') {
