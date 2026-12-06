@@ -41,6 +41,9 @@ add_library(ptrig MODULE  ${MOD_SRC_DIR}/ptrig.c ${COMMON_SRCS} ${RTTHREAD_SRCS}
 target_include_directories(ptrig PRIVATE ${CMAKE_SOURCE_DIR}/libubx/ ${MOD_BUILD_DIR} )
 target_compile_options(ptrig PRIVATE ${UBX_MODE_CFLAGS})
 target_link_libraries(ptrig PRIVATE ubx)
+# deadline overruns send SIGXCPU to the process, also while the thread
+# exits: keep sigxcpu_handler mapped after dlclose
+target_link_options(ptrig PRIVATE "LINKER:-z,nodelete")
 
 if(HAVE_STRUCT_SCHED_ATTR)
   target_compile_definitions(ptrig PRIVATE HAVE_STRUCT_SCHED_ATTR)
