@@ -10,6 +10,7 @@
 #include <stdarg.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/shm.h>
 #include <fcntl.h>
 #include <sys/types.h>
@@ -36,6 +37,9 @@ void __ubx_log(const int level, const ubx_node_t *nd, const char *src, const cha
 	va_list args;
 	struct ubx_log_msg msg;
 	struct ubx_timespec ts;
+
+	/* goes to shm: no stack bytes, also not in the padding */
+	memset(&msg, 0, sizeof(msg));
 
 	ubx_gettime(&ts);
 	msg.ts = (int64_t)ubx_ts_to_ns(&ts);
