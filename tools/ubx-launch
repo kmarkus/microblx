@@ -263,7 +263,11 @@ if opts.dbus then
       errexit(1, "luablock module is not available")
    end
 
-   lbutil.create(nd, "lsdb-intf", "lsdb0", "active", true)
+   local ok, e = pcall(lbutil.create, nd, "lsdb-intf", "lsdb0", "active", true)
+   if not ok then
+      model:pulldown(nd)
+      errexit(1, "error: failed to start the dbus interface: %s", e)
+   end
 end
 
 if opts.webgraph then

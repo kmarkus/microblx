@@ -55,7 +55,7 @@ end
 --   self-triggering using the luablock's built-in thread. When true,
 --   the default period is 100 ms. When a table, the 'period' field
 --   sets the period in milliseconds.
--- @return block
+-- @return block; **errors** if it can not reach `tgtstate`
 function M.create(nd, block, name, tgtstate, active)
    local fn, b
 
@@ -94,8 +94,9 @@ function M.create(nd, block, name, tgtstate, active)
 
    b = ubx.block_create(nd, "ubx/luablock", name, cfg)
 
-   if tgtstate then
-      ubx.block_tostate(b, tgtstate)
+   if tgtstate and ubx.block_tostate(b, tgtstate) ~= 0 then
+      ubx.block_unload(nd, name)
+      error(string.format("luablock %s failed to reach state %s", name, tgtstate))
    end
 
    return b

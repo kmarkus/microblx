@@ -557,6 +557,11 @@ Other changes:
 - **incompatible** (vs. the 1.0.0 rcs): `ubx/iio_buf` is in the module
   `iio`: import `iio` instead of `iio_buf`, and delete an installed
   `iio_buf.so` (both register the same type and block).
+- **incompatible**: `luablock-util` `create` raises an error when the
+  block can not reach the target state (it returned the block), and
+  `ubx-launch --dbus` exits with an error when the D-Bus interface
+  can not start, e.g. without a system bus (the node kept running
+  without it).
 - `lsdb-intf`: reconnects after a lost D-Bus connection, every
   `reconnect_ms` (new config, default 5000), and reloads the plugins
   loaded before.

@@ -1480,4 +1480,22 @@ return {
    os.remove(path1); os.remove(path2); os.remove(marker)
 end
 
+---
+--- luablock-util create (used by ubx-launch --dbus)
+---
+
+TestLbutilCreate = {}
+
+-- a luablock that can not reach tgtstate fails and is removed
+function TestLbutilCreate:test_create_start_fails()
+   local path = write_tmpfile("function start() return false end\n")
+   local nd = ubx.node_create("tlbu", { loglevel=2 })
+   ubx.load_module(nd, "stdtypes")
+   assert_error_msg_contains("failed to reach state active",
+			     lbutil.create, nd, path, "lb0", "active")
+   assert_true(ubx.ubx.ubx_block_get(nd, "lb0") == nil)
+   ubx.node_rm(nd)
+   os.remove(path)
+end
+
 if not _RUNNER then os.exit(luaunit.LuaUnit.run()) end
