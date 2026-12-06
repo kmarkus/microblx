@@ -202,13 +202,14 @@ static int pk_alloc(ubx_block_t *b, uint32_t nports)
 	if (inf == NULL)
 		goto out_oom;
 
+	inf->s.fd = -2;		/* no segment yet, before pk_free can run */
+
 	inf->ports = calloc(nports, sizeof(struct pk_port));
 
 	if (inf->ports == NULL)
 		goto out_oom;
 
 	inf->nports = nports;
-	inf->s.fd = -2;		/* no segment yet */
 	return 0;
 
 out_oom:
