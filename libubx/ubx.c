@@ -1505,6 +1505,11 @@ int ubx_port_connect_out(ubx_port_t *p, const ubx_block_t *iblock)
 		return EINVALID_BLOCK_TYPE;
 	}
 
+	if (iblock->write == NULL) {
+		logf_err(iblock->nd, "iblock %s can not be written", iblock->name);
+		return EINVALID_PORT_DIR;
+	}
+
 	if (port_is_out(p)) {
 		ret = array_block_add(&p->out_interaction, iblock);
 		if (ret != 0)
@@ -1535,6 +1540,11 @@ int ubx_port_connect_in(ubx_port_t *p, const ubx_block_t *iblock)
 	if (iblock->type != BLOCK_TYPE_INTERACTION || iblock->prototype == NULL) {
 		logf_err(iblock->nd, "block %s is not an iblock instance", iblock->name);
 		return EINVALID_BLOCK_TYPE;
+	}
+
+	if (iblock->read == NULL) {
+		logf_err(iblock->nd, "iblock %s can not be read", iblock->name);
+		return EINVALID_PORT_DIR;
 	}
 
 	if (port_is_in(p)) {

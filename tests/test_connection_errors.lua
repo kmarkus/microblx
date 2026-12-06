@@ -169,4 +169,28 @@ function TestConnectionErrors:TestBufferLenConfig()
    lu.assert_equals(ni:b("i_00000001"):c("buffer_len"):tolua(), 42)
 end
 
+--- iblocks without a read (hexdump) or write (iconst) operation must
+--- not be connected in that direction: port access would call NULL
+function TestConnectionErrors:TestIblockMissingOp()
+   ni = ubx.node_create("TestIblockMissingOp", { loglevel = ffi.C.UBX_LOGLEVEL_CRIT })
+   for _, m in ipairs{ "stdtypes", "hexdump", "iconst", "saturation" } do
+      ubx.load_module(ni, m)
+   end
+   ubx.block_create(ni, "ubx/saturation", "sat", {
+		       type_name = "double", lower_limits = -1, upper_limits = 1 })
+   ubx.block_create(ni, "ubx/hexdump", "hd")
+   ubx.block_create(ni, "ubx/iconst", "ic", { type_name = "double" })
+   ubx.block_tostate(ni:b("sat"), 'inactive')
+
+   lu.assert_false(ubx.connect(ni, "hd", nil, "sat", "in"))
+   lu.assert_false(ubx.connect(ni, "sat", "out", "ic", nil))
+   lu.assert_true(ubx.connect(ni, "sat", "out", "hd", nil))
+   lu.assert_true(ubx.connect(ni, "ic", nil, "sat", "in"))
+
+   -- nothing NULL was connected: reading and writing is safe
+   local d = ubx.data_alloc(ni, "double")
+   local n = ubx.port_read(ni:b("sat"):p("in"), d)
+   lu.assert_true(n >= 0)
+end
+
 if not _RUNNER then os.exit(lu.LuaUnit.run()) end

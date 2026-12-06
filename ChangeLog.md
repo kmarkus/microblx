@@ -547,6 +547,9 @@ Other changes:
 - Blocks that step other blocks, e.g. via a `struct ubx_triggee`
   chain, must declare `BLOCK_ATTR_TRIGGER` (see
   [Declaring the block](docs/blocks.md#declaring-the-block)).
+- **incompatible**: connecting an iblock to an out-port requires its
+  `write` hook, to an in-port its `read` hook. Otherwise the connect
+  fails with `EINVALID_PORT_DIR` (port access used to call NULL).
 
 ## 0.9.2
 
