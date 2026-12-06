@@ -27,7 +27,7 @@ int parse_func(ubx_block_t *b, struct math_info *inf)
 
 int math_init(ubx_block_t *b)
 {
-	int ret = -1;
+	int ret;
 	long len;
 	const long *data_len;
 	struct math_info *inf;
@@ -50,12 +50,32 @@ int math_init(ubx_block_t *b)
 
 	inf->data_len = (len > 0) ? *data_len : 1;
 
+	if (inf->data_len <= 0) {
+		ubx_err(b, "EINVALID_CONFIG: data_len must be > 0, got %ld",
+			inf->data_len);
+		ret = EINVALID_CONFIG;
+		goto out_free;
+	}
+
+	inf->buf = calloc(inf->data_len, sizeof(MATH_T));
+
+	if (inf->buf == NULL) {
+		ubx_err(b, "math: failed to alloc buffer of %ld", inf->data_len);
+		ret = EOUTOFMEM;
+		goto out_free;
+	}
+
 	/* resize ports */
 	if (ubx_inport_resize(inf->p_x, inf->data_len) ||
-	    ubx_outport_resize(inf->p_y, inf->data_len))
-		return -1;
+	    ubx_outport_resize(inf->p_y, inf->data_len)) {
+		ret = -1;
+		goto out_free;
+	}
 
 	ret = parse_func(b, inf);
+
+	if (ret)
+		goto out_free;
 
 	/* mul */
 	len = MATH_CFG_GETPTR(b, CMUL, &inf->mul);
@@ -64,7 +84,8 @@ int math_init(ubx_block_t *b)
 	if (len != 0 && len != inf->data_len) {
 		ubx_err(b, "EINVALID_CONFIG_LEN of %s: expected %lu, got %lu",
 			CMUL, inf->data_len, len);
-		return EINVALID_CONFIG_LEN;
+		ret = EINVALID_CONFIG_LEN;
+		goto out_free;
 	}
 
 	/* add */
@@ -74,19 +95,27 @@ int math_init(ubx_block_t *b)
 	if (len != 0 && len != inf->data_len) {
 		ubx_err(b, "EINVALID_CONFIG_LEN of %s: expected %lu, got %lu",
 			CADD, inf->data_len, len);
-		return EINVALID_CONFIG_LEN;
+		ret = EINVALID_CONFIG_LEN;
+		goto out_free;
 	}
 
-	if (ret)
-		return -1;
-
 	return 0;
+
+out_free:
+	free(inf->buf);
+	free(inf);
+	b->private_data = NULL;
+	return ret;
 }
 
 /* cleanup */
 void math_cleanup(ubx_block_t *b)
 {
-	free(b->private_data);
+	struct math_info *inf = (struct math_info *)b->private_data;
+
+	free(inf->buf);
+	free(inf);
+	b->private_data = NULL;
 }
 
 /* step */
@@ -95,7 +124,7 @@ void math_step(ubx_block_t *b)
 	long len;
 	struct math_info *inf = (struct math_info *)b->private_data;
 
-	MATH_T data[inf->data_len];
+	MATH_T *data = inf->buf;
 
 	len = MATH_READ_ARRAY(inf->p_x, data, inf->data_len);
 

@@ -164,4 +164,18 @@ function TestMathDouble:TestLog()
    lu.assert_almost_equals(val:tolua(), 1.0, eps)
 end
 
+--- data_len <= 0 and an unknown func fail init
+function TestMathDouble:TestInitErrors()
+   ni = ubx.node_create("TestMathInit", { loglevel = ffi.C.UBX_LOGLEVEL_CRIT })
+   ubx.load_module(ni, "stdtypes")
+   ubx.load_module(ni, "math_double")
+   for i, cfg in ipairs{ { func="sin", data_len=0 },
+			 { func="sin", data_len=-1 },
+			 { func="nosuchfunc" } } do
+      local b = ubx.block_create(ni, "ubx/math_double", "m"..i, cfg)
+      lu.assert_not_equals(ubx.block_init(b), 0)
+      lu.assert_equals(b.block_state, ffi.C.BLOCK_STATE_PREINIT)
+   end
+end
+
 if not _RUNNER then os.exit(lu.LuaUnit.run()) end

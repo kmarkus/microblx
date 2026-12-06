@@ -77,6 +77,7 @@ struct math_info {
 	ubx_port_t *p_y;
 
 	long data_len;
+	MATH_T *buf;	/* step buffer of data_len */
 };
 
 /* helpers to expand type-specific API calls from MATH_T */
