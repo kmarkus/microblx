@@ -613,13 +613,19 @@ end
 -- @param conf *optional* config table `{key=val,...}`. Configs created
 -- by the preinit hook are applied after running it; those created by
 -- init need `do_configure`.
--- @return `ubx_block_t` in `preinit` state
+-- @return `ubx_block_t` in `preinit` state; on a config error the
+-- block is removed again before raising
 function M.block_create(nd, type, name, conf)
    local b=ubx.ubx_block_create(nd, type, name)
    if b==nil then error("failed to create block "..ts(name).." of type "..ts(type)) end
    if conf then
-      local n = next(M.configure_preinit(b, conf))
-      if n then error(fmt("block_create: block %s has no config '%s'", ts(name), n)) end
+      local ok, res = pcall(M.configure_preinit, b, conf)
+      local n = ok and next(res)
+      if not ok or n then
+	 M.block_unload(nd, name)
+	 if not ok then error(res, 0) end
+	 error(fmt("block_create: block %s has no config '%s'", ts(name), n))
+      end
    end
    return b
 end
@@ -2488,6 +2494,19 @@ function M.connect(nd, srcbn, srcpn, tgtbn, tgtpn, ibtype, ibconfig)
    for k, v in pairs(ibconfig or {}) do cfg[k] = v end
    ibconfig = cfg
 
+   -- create and start a new iblock; on failure nothing is left behind
+   local function iblock_new(name)
+      local ok, b = pcall(M.block_create, nd, ibtype, name, ibconfig)
+      if not ok then return nil, b end
+      if M.block_tostate(b, 'active') ~= 0 then
+	 M.block_unload(nd, name)
+	 return nil, fmt("failed to start iblock %s [%s]", name, ibtype)
+      end
+      return b
+   end
+
+   local newib, e
+
    -- creating src iblock
    if srcb == nil or tgtb == nil then
       -- extend the iblock config with the given value if a) the
@@ -2511,8 +2530,9 @@ function M.connect(nd, srcbn, srcpn, tgtbn, tgtpn, ibtype, ibconfig)
 	 info(nd, "connect", "creating connection src %s [%s]: %s",
 	      tgtbn, ibtype, utils.tab2str(ibconfig))
 
-	 srcb = M.block_create(nd, ibtype, srcbn, ibconfig)
-	 M.block_init(srcb)
+	 srcb, e = iblock_new(srcbn)
+	 if not srcb then return false, e end
+	 newib = srcbn
       end
 
       -- create tgt iblock
@@ -2525,8 +2545,9 @@ function M.connect(nd, srcbn, srcpn, tgtbn, tgtpn, ibtype, ibconfig)
 
 	 info(nd, "connect", "creating connection tgt %s [%s]: %s",
 	      tgtbn, ibtype, utils.tab2str(ibconfig))
-	 tgtb = M.block_create(nd, ibtype, tgtbn, ibconfig)
-	 M.block_init(tgtb)
+	 tgtb, e = iblock_new(tgtbn)
+	 if not tgtb then return false, e end
+	 newib = tgtbn
       end
    end
 
@@ -2537,13 +2558,11 @@ function M.connect(nd, srcbn, srcpn, tgtbn, tgtpn, ibtype, ibconfig)
       ibconfig.data_len = ibconfig.data_len or tonumber(srcp.out_data_len)
       ibconfig.type_name = ibconfig.type_name or safe_tostr(srcp.out_type.name)
 
-      local ibname = gen_block_uid(nd)
-      local ib = M.block_create(nd, ibtype, ibname, ibconfig)
-      M.block_init(ib)
-
-      -- start before connecting, so running blocks never see an
+      -- started before connecting, so running blocks never see an
       -- iblock that is still starting
-      M.block_tostate(ib, 'active')
+      local ibname = gen_block_uid(nd)
+      local ib, e = iblock_new(ibname)
+      if not ib then return false, e end
 
       if ubx.ubx_ports_connect(srcp, tgtp, ib) ~= 0 then
 	 M.block_unload(nd, ibname)
@@ -2558,21 +2577,28 @@ function M.connect(nd, srcbn, srcpn, tgtbn, tgtpn, ibtype, ibconfig)
 
    elseif srcp and not tgtp then
       -- block.port -> iblock
-      M.block_tostate(tgtb, 'active')
+      if M.block_tostate(tgtb, 'active') ~= 0 then
+	 return false, fmt("failed to start iblock %s", tgtbn)
+      end
       if ubx.ubx_port_connect_out(srcp, tgtb) ~= 0 then
+	 if newib then M.block_unload(nd, newib) end
 	 return false, fmt("failed to connect %s.%s to iblock %s", srcbn, srcpn, tgtbn)
       end
       info(nd, "connect", "%s.%s -> %s [%s]",
 	   srcbn, srcpn, tgtbn, M.block_prototype(tgtb))
    elseif not srcp and tgtp then
       -- iblock -> block.port
-      M.block_tostate(srcb, 'active')
+      if M.block_tostate(srcb, 'active') ~= 0 then
+	 return false, fmt("failed to start iblock %s", srcbn)
+      end
       if ubx.ubx_port_connect_in(tgtp, srcb) ~= 0 then
+	 if newib then M.block_unload(nd, newib) end
 	 return false, fmt("failed to connect iblock %s to %s.%s", srcbn, tgtbn, tgtpn)
       end
       info(nd, "connect", "%s [%s] -> %s.%s",
 	   srcbn, M.block_prototype(srcb), tgtbn, tgtpn)
    else
+      if newib then M.block_unload(nd, newib) end
       return false, fmt("connect: invalid args: %s.%s -> %s.%s, ibtype %s, config %s",
 			srcbn, srcpn, tgtbn, tgtpn, ibtype, utils.tab2str(ibconfig))
    end

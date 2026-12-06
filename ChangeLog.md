@@ -594,6 +594,11 @@ Other changes:
   that fails (bad value, failed resize) leaves the config unchanged.
   `ubx_data_resize` shrinks in place, without reallocating. A char
   config of length 1 reads back as a string.
+- `ubx.connect` returns `false, msg` when the new iblock fails to
+  configure, init or start, or its port connect fails, and removes the
+  iblock again (it returned `true` with an iblock that never
+  initialized). `ubx.block_create` removes the block before raising a
+  config error.
 
 ## 0.9.2
 

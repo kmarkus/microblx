@@ -259,4 +259,45 @@ function TestConnection:Test_08_ConnectInvalidBlocks()
    lu.assert_equals(ubx.port_totab(m:p("x")).connections.incoming, {})
 end
 
+--- a connect whose new iblock fails must fail and leave no iblock
+function TestConnection:Test_09_ConnectIBlockFails()
+   ni = ubx.node_create("Test_09", { loglevel = ffi.C.UBX_LOGLEVEL_CRIT })
+   for _,m in ipairs{ "stdtypes", "lfrb", "ramp", "math_double" } do
+      ubx.load_module(ni, m)
+   end
+   local r = ubx.block_create(ni, "ubx/ramp", "r", { type_name="double", start=0, slope=1 })
+   local m = ubx.block_create(ni, "ubx/math_double", "m", { func="sin" })
+   ubx.block_init(r)
+   ubx.block_init(m)
+
+   local function num_iblocks()
+      return #ubx.blocks_map(ni, function() return true end, ubx.is_iblock_instance)
+   end
+
+   -- init fails (port -> port, iblock -> port, port -> iblock)
+   lu.assert_false(ubx.connect(ni, "r", "out", "m", "x", "ubx/lfrb", { buffer_len=0 }))
+   lu.assert_false(ubx.connect(ni, nil, nil, "m", "x", "ubx/lfrb", { buffer_len=0 }))
+   lu.assert_false(ubx.connect(ni, "r", "out", nil, nil, "ubx/lfrb", { buffer_len=0 }))
+   -- config error
+   local ok, e = ubx.connect(ni, "r", "out", "m", "x", "ubx/lfrb", { nosuch=1 })
+   lu.assert_false(ok)
+   lu.assert_str_contains(e, "nosuch")
+
+   lu.assert_equals(num_iblocks(), 0)
+   lu.assert_equals(ubx.port_totab(r:p("out")).connections.outgoing, {})
+   lu.assert_equals(ubx.port_totab(m:p("x")).connections.incoming, {})
+end
+
+--- block_create with a failing config must not leave the block
+function TestConnection:Test_10_BlockCreateConfigFails()
+   ni = ubx.node_create("Test_10", { loglevel = ffi.C.UBX_LOGLEVEL_CRIT })
+   for _,m in ipairs{ "stdtypes", "ramp" } do ubx.load_module(ni, m) end
+   lu.assert_error_msg_contains("no config 'nosuch'",
+				ubx.block_create, ni, "ubx/ramp", "r1",
+				{ type_name="double", nosuch=1 })
+   lu.assert_error(ubx.block_create, ni, "ubx/ramp", "r2", { slope="x" })
+   lu.assert_nil(ubx.ubx.ubx_block_get(ni, "r1"))
+   lu.assert_nil(ubx.ubx.ubx_block_get(ni, "r2"))
+end
+
 if not _RUNNER then os.exit( lu.LuaUnit.run() ) end

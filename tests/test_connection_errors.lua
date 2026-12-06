@@ -179,7 +179,10 @@ function TestConnectionErrors:TestIblockMissingOp()
    ubx.block_create(ni, "ubx/saturation", "sat", {
 		       type_name = "double", lower_limits = -1, upper_limits = 1 })
    ubx.block_create(ni, "ubx/hexdump", "hd")
-   ubx.block_create(ni, "ubx/iconst", "ic", { type_name = "double" })
+   local ic = ubx.block_create(ni, "ubx/iconst", "ic", { type_name = "double" })
+   -- value is created by init and needed by start
+   ubx.block_init(ic)
+   ubx.set_config(ic, "value", 0)
    ubx.block_tostate(ni:b("sat"), 'inactive')
 
    lu.assert_false(ubx.connect(ni, "hd", nil, "sat", "in"))
