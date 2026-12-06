@@ -1128,10 +1128,12 @@ int ubx_config_assign(ubx_config_t *c, ubx_data_t *d)
 		return EWRONG_STATE;
 	}
 
+	/* ref before unref: d may be c->value */
+	d->refcnt++;
+
 	if (c->value)
 		ubx_data_free(c->value);
 
-	d->refcnt++;
 	c->value = d;
 	return 0;
 }
