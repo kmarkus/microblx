@@ -128,7 +128,11 @@ int ubx_chain_init(struct ubx_chain *chain,
 
 	tstat_init2(&chain->global_tstats, TSTAT_TOTALS, chain_id);
 
-	if (chain->tstats_mode >= 2) {
+	if (chain->tstats_mode >= 2 && chain->triggees_len == 0) {
+		/* realloc(p, 0) frees p and may return NULL */
+		free(chain->blk_tstats);
+		chain->blk_tstats = NULL;
+	} else if (chain->tstats_mode >= 2) {
 		struct ubx_tstat *tstats = realloc(
 			chain->blk_tstats,
 			chain->triggees_len * sizeof(struct ubx_tstat));
