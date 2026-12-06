@@ -977,6 +977,10 @@ int ptrig_start(ubx_block_t *b)
 
 	inf = (struct ptrig_inf *)b->private_data;
 
+	/* after a self-stop or a stop timeout the thread may still flush stats */
+	if (rtthread_wait_inactive(b, &inf->rt) != 0)
+		return EWRONG_STATE;
+
 	ret = common_config_chains(b, inf->chains, inf->num_chains);
 
 	if (ret != 0)
