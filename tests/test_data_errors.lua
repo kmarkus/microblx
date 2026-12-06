@@ -9,6 +9,7 @@ local ubx = require("ubx")
 local assert_equals = lu.assert_equals
 local assert_true = lu.assert_true
 local assert_false = lu.assert_false
+local assert_str_contains = lu.assert_str_contains
 
 local nd
 
@@ -30,6 +31,17 @@ function TestDataErrors:test_data_set_beyond_bounds_no_resize()
    local d = ubx.data_alloc(nd, "unsigned int", 2)
    local ok, err = pcall(ubx.data_set, d, { 1, 2, 3 }, false)
    assert_false(ok, "expected error when writing beyond bounds without resize")
+end
+
+--- Test data_set rejects negative and fractional indices
+function TestDataErrors:test_data_set_invalid_index()
+   local d = ubx.data_alloc(nd, "int32_t", 4)
+   for _, v in ipairs{ { [-1] = 7 }, { [0] = 1, [-1] = 7 }, { [1.5] = 7 }, { [1/0] = 7 } } do
+      local ok, err = pcall(ubx.data_set, d, v, true)
+      assert_false(ok)
+      assert_str_contains(err, "invalid index")
+   end
+   assert_equals(tonumber(d.len), 4)
 end
 
 --- Test data_set with resize=true grows the data

@@ -1658,6 +1658,9 @@ function M.data_set(d, val, resize)
 	 else
 	    local idx -- starting from zero
 	    if val[0] == nil then idx=k-1 else idx=k end
+	    if idx < 0 or idx % 1 ~= 0 then
+	       error("data_set: invalid index "..tostring(k))
+	    end
 	    if idx >= d.len and not resize then
 	       error("data_set: attempt to index beyond bounds, index="..tostring(idx)..", len="..tostring(d.len)..". use resize=true?")
 	    elseif idx >= d.len and resize then
