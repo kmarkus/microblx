@@ -498,7 +498,8 @@ function TestLsdbIntf:test_set_loglevel_shared()
    ubx.data_release(d)
    _proxy('SwitchState', "t1", "active")
 
-   assert_error_msg_contains("shares its value with other configs",
+   assert_error_msg_contains("t1.loglevel shares its value with other configs "..
+			     "(node config), it can not be set (assign a new value instead)",
       function() _proxy('SetConfig', "t1", "loglevel", lsdb.tovariant(7)) end)
    assert_equals(_proxy('GetConfig', "t2", "loglevel"), 6)
 end

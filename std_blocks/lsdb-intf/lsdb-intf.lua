@@ -234,8 +234,9 @@ local function set_config(vt, block, config, value)
       if b.loglevel == nil then
 	 lsdb.throw(err.FAILED, "loglevel of '%s' was not set before init", block)
       end
+      -- the state checks are skipped on purpose, the shared one is not
       if c.value.refcnt > 0 then
-	 lsdb.throw(err.FAILED, "%s.loglevel shares its value with other configs (node config)", block)
+	 lsdb.throw(err.FAILED, "%s.%s %s", block, config, ffi.string(ubx.ubx.cfg_settable_why(c)))
       end
       ubx.data_set(c.value, value, false)
       return
