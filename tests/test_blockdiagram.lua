@@ -7,6 +7,7 @@ local bd = require("blockdiagram")
 local assert_not_nil = luaunit.assert_not_nil
 local assert_equals = luaunit.assert_equals
 local assert_error_msg_equals = luaunit.assert_error_msg_equals
+local assert_str_contains = luaunit.assert_str_contains
 
 local NUM_BLOCKS = 10
 
@@ -154,6 +155,30 @@ function TestBlockdiagram:test_resolve_block_hash_invalid()
    assert_equals(numerr, 1)
    assert_equals(utils.strip_ansi(res.msgs[1]),
 		 "err @ : unable to resolve block ref #g1")
+end
+
+--- only a whole "#name" string is a block ref
+function TestBlockdiagram:test_block_hash_anchored()
+   local sys = bd.system {
+      imports = { "stdtypes", "ramp" },
+      blocks = { { name = "r1", type = "ubx/ramp" } },
+      configurations = {
+	 { name = "r1", config = { type_name="no#such", start=0, slope=1 } } } }
+
+   assert_equals(bd.system.validate(sys, false), 0)
+end
+
+--- a connection without src and type is a validation error
+function TestBlockdiagram:test_conn_missing_src_and_type()
+   local sys = bd.system {
+      imports = { "stdtypes", "ramp" },
+      blocks = { { name = "r1", type = "ubx/ramp" } },
+      connections = { { tgt = "r1.in" } } }
+
+   local numerr, res = bd.system.validate(sys, false)
+   assert_equals(numerr, 2)
+   assert_str_contains(utils.strip_ansi(res.msgs[2]),
+		       "non-existing src is missing type: nil -> r1.in")
 end
 
 --- Test that extern_blocks allows connections to external blocks

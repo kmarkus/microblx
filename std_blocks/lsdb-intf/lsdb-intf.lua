@@ -208,7 +208,7 @@ end
 local function set_config(vt, block, config, value)
    local function resolve_blkref(v, t, k)
       if type(v) ~= 'string' then return end
-      local bn = string.match(v, ".*#([%w_%-%/]+)")
+      local bn = string.match(v, "^#([%w_%-%/]+)$")
       if bn then
 	 local ptr = ubx.block_get(vt.nd, bn)
 	 if ptr then

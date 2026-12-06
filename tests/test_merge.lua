@@ -220,4 +220,21 @@ function TestMerge:TestMergePartialConfigOverride()
    lu.assert_equals(ni:b("rnd1"):c("min_max_config"):tolua(), { min = 1, max = 10 })
 end
 
+--- merging keeps the extern_blocks of the merged system
+function TestMerge:TestMergeExternBlocks()
+   local base = bd.system {
+      imports = { "stdtypes", "ramp", "lfrb" },
+      blocks = { { name = "r1", type = "ubx/ramp" } },
+   }
+
+   local overlay = bd.system {
+      extern_blocks = { "ext_blk" },
+      connections = { { src = "r1.out", tgt = "ext_blk.in" } },
+   }
+
+   bd.system.merge(base, overlay, true)
+   lu.assert_equals(base.extern_blocks, { "ext_blk" })
+   lu.assert_equals(bd.system.validate(base, false), 0)
+end
+
 if not _RUNNER then os.exit(lu.LuaUnit.run()) end

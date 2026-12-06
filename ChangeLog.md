@@ -604,6 +604,9 @@ Other changes:
   iblock again (it returned `true` with an iblock that never
   initialized). `ubx.block_create` removes the block before raising a
   config error.
+- `blockdiagram`, `lsdb-intf` `SetConfig`: only a whole `"#name"`
+  string is a block reference (any string containing `#` was).
+  `merge` keeps the merged system's `extern_blocks`.
 
 ## 0.9.2
 

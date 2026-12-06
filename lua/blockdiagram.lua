@@ -200,7 +200,7 @@ local function conn_check_srctgt(class, conn, vres)
 	 res = false
       end
       if not conn.type then
-	 umf.add_msg(vres, "err", "non-existing src is missing type ".. conn.src)
+	 umf.add_msg(vres, "err", "non-existing src is missing type: "..ts(conn.src).." -> "..ts(conn.tgt))
 	 res = false
       end
    end
@@ -211,7 +211,7 @@ local function conn_check_srctgt(class, conn, vres)
       end
 
       if not conn.type then
-	 umf.add_msg(vres, "err", "non-existing tgt is missing type ".. conn.tgt)
+	 umf.add_msg(vres, "err", "non-existing tgt is missing type: "..ts(conn.src).." -> "..ts(conn.tgt))
 	 res = false
       end
    end
@@ -261,7 +261,7 @@ local node_config_spec = TableSpec {
 -- configuration
 local function config_check_tgt(class, cfg, vres)
    if cfg._tgt then return true end
-   umf.add_msg(vres, "err", "invalid target block ".. cfg.name)
+   umf.add_msg(vres, "err", "invalid target block "..ts(cfg.name))
    return false
 end
 
@@ -296,7 +296,7 @@ local function sys_check_block_ref(class, sys, vres)
 
    local function check_config(c,_,s)
       local function check_hash(val, tab, key)
-	 local name = string.match(val, ".*#([%w_%-%/]+)")
+	 local name = string.match(val, "^#([%w_%-%/]+)$")
 	 if not name then return end
 	 local bt = blocktab_get(s, name)
 	 if not bt then
@@ -968,7 +968,7 @@ end
 local function preproc_configs(nd, c, s)
 
    local function replace_hash(val, tab, key)
-      local name = string.match(val, ".*#([%w_%-%/]+)")
+      local name = string.match(val, "^#([%w_%-%/]+)$")
       if not name then return end
       local bfqn = s._fqn..name
       local ptr = ubx.block_get(nd, bfqn)
@@ -1350,6 +1350,10 @@ function system.merge(self, sys, override)
    end
 
    foreach(function (imp) insert(self.imports, imp) end, sys.imports)
+   foreach(function (e)
+	 for _, x in ipairs(self.extern_blocks) do if x == e then return end end
+	 insert(self.extern_blocks, e)
+	   end, sys.extern_blocks)
    foreach(merge_block, sys.blocks)
    foreach(merge_config, sys.configurations)
    foreach(merge_conn, sys.connections)
