@@ -168,4 +168,18 @@ function TestDynIF:TestPortAttrCloned()
    assert_equals(0, bit.band(dynport.attrs, ffi.C.CONFIG_ATTR_CLONED))
 end
 
+-- each failed hook and each exec_str left a value on the Lua stack,
+-- which overflows (segfault) after about 65k (LUAI_MAXSTACK)
+function TestDynIF:TestNoStackLeak()
+   local N = 70000
+   assert_equals(0, exec_str("function step(b) error('step fails') end"))
+   local ll = nd.loglevel
+   nd.loglevel = ffi.C.UBX_LOGLEVEL_CRIT
+   for _=1,N do ubx.cblock_step(lb) end
+   assert_equals(0, exec_str("step=nil"))
+   for _=1,N do exec_str("return 1, 2") end
+   nd.loglevel = ll
+   assert_equals(0, exec_str("return true"))
+end
+
 if not _RUNNER then os.exit( lu.LuaUnit.run() ) end

@@ -82,6 +82,7 @@ int __call_hook(ubx_block_t *b, const char *fname, int require_fun, int require_
 	int ret = 0;
 	struct luablock_info *inf = (struct luablock_info *)b->private_data;
 	int num_res = (require_res != 0) ? 1 : 0;
+	int top = lua_gettop(inf->L);
 
 	lua_getglobal(inf->L, fname);
 
@@ -109,9 +110,10 @@ int __call_hook(ubx_block_t *b, const char *fname, int require_fun, int require_
 			goto out;
 		}
 		ret = !(lua_toboolean(inf->L, -1)); /* back in C! */
-		lua_pop(inf->L, 1); /* pop result */
 	}
  out:
+	/* drop error messages and results, they would fill the stack */
+	lua_settop(inf->L, top);
 	return ret;
 }
 
@@ -381,11 +383,14 @@ void luablock_step(ubx_block_t *b)
 
 	len = __port_read(p_exec_str, inf->exec_str_buff);
 	if (len > 0) {
+		int top = lua_gettop(inf->L);
+
 		ret = luaL_dostring(inf->L, inf->exec_str_buff->data);
-		if (ret != 0) {
+		if (ret != 0)
 			ubx_err(b, "Failed to exec_str: %s", lua_tostring(inf->L, -1));
+		lua_settop(inf->L, top);
+		if (ret != 0)
 			goto out;
-		}
 	}
 	__call_hook(b, "step", 0, 0);
  out:
