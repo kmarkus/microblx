@@ -41,6 +41,8 @@ unit=
 # lfq: default cap 4 and the single-slot mailbox path
 run test-lfq
 run test-lfq -c 1 -t 8 -o 50000
+# lfrb: pool conservation with stalled readers and writers
+run test-lfrb
 # lfb multi-reader stress test, incl. forced overrun recovery
 run test-lfb
 run test-lfb -r 8 -O

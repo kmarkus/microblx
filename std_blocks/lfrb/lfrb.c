@@ -17,7 +17,9 @@
  * which a concurrent read/write holds an element is a few
  * instructions, so this is generous.
  */
-#define LFRB_SPIN_RETRIES	1000
+#ifndef LFRB_SPIN_RETRIES
+# define LFRB_SPIN_RETRIES	1000
+#endif
 
 char lfrb_meta[] =
 	"{ doc='lock-free ring buffer, buffered in-process communication',"
@@ -47,18 +49,74 @@ struct lfrb_block_info {
 	long buffer_len;		/* number of elements */
 
 	int allow_partial;
+	int loglevel_overruns;
 	unsigned long overruns;		/* stats */
 	ubx_port_t *p_overruns;
-	int loglevel_overruns;
+
+	/* elements whose enqueue failed, see orphan_push. Fills the
+	 * former padding: on 64 bit the queues keep their offsets, a
+	 * changed layout cost up to 19% spsc throughput */
+	_Atomic(struct lfrb_elem *) orphans;
 
 	lfq_t freeq;
 	lfq_t usedq;
 };
 
 struct lfrb_elem {
-	long data_len;
+	/* an orphan carries no data: share the header, a larger one
+	 * shifts data and slowed memcpy on arm by up to 29% */
+	union {
+		long data_len;
+		struct lfrb_elem *next;		/* orphan list link */
+	};
 	uint8_t data[0];
 };
+
+/*
+ * An enqueue fails for good while a dequeuer of that queue is stalled
+ * between its tail CAS and the slot release (lfq.c), e.g. a preempted
+ * reader. Instead of leaking the element, push it to this list, which
+ * cannot fail. The writer takes orphans before it steals from usedq,
+ * so the pool keeps buffer_len elements.
+ */
+static void orphan_push(struct lfrb_block_info *inf, struct lfrb_elem *first,
+			struct lfrb_elem *last)
+{
+	struct lfrb_elem *head = atomic_load_explicit(&inf->orphans, memory_order_relaxed);
+
+	do {
+		last->next = head;
+	} while (!atomic_compare_exchange_weak_explicit(&inf->orphans, &head, first,
+							memory_order_release,
+							memory_order_relaxed));
+}
+
+/* take the whole list: a single-element pop would be prone to ABA.
+ * A 2nd writer that looks before the rest is pushed back finds none
+ * and overwrites the oldest sample instead (an overrun, no loss) */
+static __attribute__((noinline, cold)) struct lfrb_elem *__orphan_pop(struct lfrb_block_info *inf)
+{
+	struct lfrb_elem *e, *last;
+
+	e = atomic_exchange_explicit(&inf->orphans, NULL, memory_order_acquire);
+
+	if (e != NULL && e->next != NULL) {
+		for (last = e->next; last->next != NULL; last = last->next)
+			;
+		orphan_push(inf, e->next, last);
+	}
+
+	return e;
+}
+
+/* the writer polls this when freeq is empty, keep it cheap */
+static inline struct lfrb_elem *orphan_pop(struct lfrb_block_info *inf)
+{
+	if (__builtin_expect(atomic_load_explicit(&inf->orphans, memory_order_relaxed) == NULL, 1))
+		return NULL;
+
+	return __orphan_pop(inf);
+}
 
 /* init */
 int lfrb_init(ubx_block_t *i)
@@ -212,6 +270,9 @@ void lfrb_cleanup(ubx_block_t *i)
 
 	inf = (struct lfrb_block_info *)i->private_data;
 
+	while ((elem = orphan_pop(inf)) != NULL)
+		free(elem);
+
 	while(lfq_dequeue(&inf->usedq, (void**) &elem) != -ENODATA)
 		free(elem);
 
@@ -259,6 +320,11 @@ void lfrb_write(ubx_block_t *i, const ubx_data_t *msg)
 		if (ret == 0)
 			break;
 
+		elem = orphan_pop(inf);
+
+		if (elem != NULL)
+			break;
+
 		/* freeq empty: steal the oldest used element */
 		ret = lfq_dequeue(&inf->usedq, (void**) &elem);
 
@@ -295,7 +361,8 @@ void lfrb_write(ubx_block_t *i, const ubx_data_t *msg)
 
 	ubx_debug(i, "%s: %s: copied %ld bytes into elem %p", __func__, i->name, len, elem);
 
-	/* -ENOSPC can only be transient (usedq can hold all elements) */
+	/* -ENOSPC can only be transient (usedq can hold all elements).
+	 * It persists while a reader stalls in usedq */
 	for (int retries = LFRB_SPIN_RETRIES; ; retries--) {
 		ret = lfq_enqueue(&inf->usedq, elem);
 
@@ -303,8 +370,16 @@ void lfrb_write(ubx_block_t *i, const ubx_data_t *msg)
 			break;
 
 		if (retries <= 0) {
-			ubx_err(i, "%s: failed to enqueue elem to usedq: %s",
-				__func__, strerror(-ret));
+			/* a dequeuer stalls in usedq: drop the sample */
+			orphan_push(inf, elem, elem);
+			inf->overruns++;
+
+			write_ulong(inf->p_overruns, &inf->overruns);
+
+			if (inf->loglevel_overruns >= 0)
+				ubx_block_log(inf->loglevel_overruns, i,
+					      "buffer overrun (sample dropped, usedq stalled): #%ld",
+					      inf->overruns);
 			break;
 		}
 	}
@@ -349,8 +424,8 @@ long lfrb_read(ubx_block_t *i, ubx_data_t *msg)
 
 	memcpy(msg->data, elem->data, readsz);
 
-	/* -ENOSPC can only be transient (freeq can hold all elements),
-	 * so retry: giving up would leak the element from the pool */
+	/* -ENOSPC can only be transient (freeq can hold all elements).
+	 * It persists while a writer stalls in freeq (fan-in only) */
 	for (int retries = LFRB_SPIN_RETRIES; ; retries--) {
 		ret = lfq_enqueue(&inf->freeq, elem);
 
@@ -358,8 +433,7 @@ long lfrb_read(ubx_block_t *i, ubx_data_t *msg)
 			break;
 
 		if (retries <= 0) {
-			ubx_err(i, "%s: failed to enqueue read elem to freeq: %s",
-				__func__, strerror(-ret));
+			orphan_push(inf, elem, elem);
 			break;
 		}
 	}

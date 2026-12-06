@@ -28,3 +28,14 @@ install(
   TARGETS ${MOD_NAME}
   LIBRARY DESTINATION ${UBX_MOD_DIR} COMPONENT libraries
 )
+
+# pool conservation test, builds lfrb.c and lfq.c in with stall hooks
+add_executable(test-lfrb ${MOD_SRC_DIR}/test-lfrb.c)
+target_include_directories(test-lfrb
+  PRIVATE ${CMAKE_SOURCE_DIR}/libubx/
+  ${MOD_BUILD_DIR}
+  ${LFQ_SRC_DIR}
+)
+target_compile_definitions(test-lfrb PRIVATE UBX_MOD_DIR="${UBX_MOD_DIR}")
+target_link_libraries(test-lfrb PRIVATE ubx pthread)
+install(TARGETS test-lfrb RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
