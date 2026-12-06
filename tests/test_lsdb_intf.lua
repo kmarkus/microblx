@@ -129,14 +129,18 @@ function TestLsdbIntf:tearDown()
    _dbus_pids = {}
 end
 
-local function create_node(ndname, bustype)
+local function create_node(ndname, bustype, reconnect_ms)
    local nd = ubx.node_create(ndname, { loglevel=7 })
    ubx.load_module(nd, "stdtypes")
    ubx.load_module(nd, "lfrb")
    ubx.load_module(nd, "threshold")
 
-   local blk = lbutil.create(nd, "lsdb-intf", "lsdb0", "active", { period=100 })
+   local blk = lbutil.create(nd, "lsdb-intf", "lsdb0", "inactive", { period=100 })
    assert_not_nil(blk)
+   if reconnect_ms then
+      ubx.config_set(ubx.block_config_get(blk, "reconnect_ms"), reconnect_ms)
+   end
+   assert_equals(ubx.block_start(blk), 0)
 
    local bus = lsdb.open(bustype or 'default')
    local proxy    = lsdb.proxy.new(bus, fmt(UBX_SRV, ndname), UBX_PATH, UBX_INTF)
@@ -228,10 +232,12 @@ local function lsdb0_log_counts(pats)
    return n
 end
 
--- start a private bus daemon and point the session and system bus at it
-local function start_dbus_daemon()
-   local f = assert(io.popen("dbus-daemon --session --address=unix:tmpdir=/tmp "
-			     .. "--fork --print-address=1 --print-pid=1"))
+-- start a private bus daemon and point the session and system bus at it.
+-- addr defaults to a fresh socket
+local function start_dbus_daemon(addr)
+   local f = assert(io.popen("dbus-daemon --session --address="
+			     .. (addr or "unix:tmpdir=/tmp")
+			     .. " --fork --print-address=1 --print-pid=1"))
    local addr, pid = f:read("*l"), f:read("*n")
    f:close()
    assert_not_nil(pid, "dbus-daemon did not start")
@@ -275,7 +281,7 @@ function TestLsdbIntf:test_bus_lost()
    local dt = now_ms() - t0
    local n1 = lsdb0_log_counts(pats)
 
-   -- after the loss the thread sleeps a period (100 ms) between steps
+   -- after the loss the thread waits on stop_fd between reconnects
    assert_true(dt < 150, fmt("stop took %.1f ms", dt))
    assert_equals(n1[1] - n0[1], 1, "connection lost messages")
    assert_equals(n1[2] - n0[2], 0, "step or stop raised")
@@ -290,6 +296,44 @@ function TestLsdbIntf:test_bus_lost()
    restore_env()
    assert_true(ok, tostring(e))
    assert_equals(_proxy.Node, "test_bus_lost")
+end
+
+-- the bus daemon restarts on the same address: lsdb-intf reconnects
+-- and loads its runtime plugins again
+function TestLsdbIntf:test_bus_reconnect()
+   local r = os.execute("command -v dbus-daemon >/dev/null 2>&1")
+   luaunit.skipIf(r ~= 0 and r ~= true, "dbus-daemon not found")
+
+   local sock = os.tmpname()
+   os.remove(sock)
+   local addr = "unix:path=" .. sock
+   local pid, restore_env = start_dbus_daemon(addr)
+
+   local ok, e = pcall(function()
+	 _nd, _lsdb_blk, _bus, _proxy, _pm_proxy = create_node("test_reconnect", "user", 200)
+	 _pm_proxy('LoadPlugin', TEST_PLUGIN)
+
+	 os.execute("kill " .. pid)
+	 sleep_ms(300)
+	 os.remove(sock)
+	 start_dbus_daemon(addr)
+
+	 local t0, up = now_ms(), false
+	 repeat
+	    sleep_ms(200)
+	    up = pcall(function()
+		  _bus = lsdb.open('user')
+		  _proxy = lsdb.proxy.new(_bus, fmt(UBX_SRV, "test_reconnect"), UBX_PATH, UBX_INTF)
+		  _pm_proxy = lsdb.proxy.new(_bus, fmt(UBX_SRV, "test_reconnect"), UBX_PATH, UBX_PM_INTF)
+	    end)
+	 until up or now_ms() - t0 > 5000
+	 assert_true(up, "interface not back after 5 s")
+	 assert_equals(_proxy.Node, "test_reconnect")
+	 assert_true(list_contains(_pm_proxy('ListPlugins'), TEST_PLUGIN))
+   end)
+   restore_env()
+   os.remove(sock)
+   assert_true(ok, tostring(e))
 end
 
 -- ctx.bus timers wake the thread without any D-Bus traffic

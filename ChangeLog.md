@@ -550,6 +550,9 @@ Other changes:
 - **incompatible**: connecting an iblock to an out-port requires its
   `write` hook, to an in-port its `read` hook. Otherwise the connect
   fails with `EINVALID_PORT_DIR` (port access used to call NULL).
+- `lsdb-intf`: reconnects after a lost D-Bus connection, every
+  `reconnect_ms` (new config, default 5000), and reloads the plugins
+  loaded before.
 
 ## 0.9.2
 

@@ -15,6 +15,13 @@ local EPOLLIN = 1
 local USEC_INFINITY = 0xffffffffffffffffULL	-- sd-event: no timeout
 
 local SERVICE =	"org.ubx.%s"
+local RECONNECT_MS = 5000	-- default retry interval after a lost connection
+local POLLIN = 1
+
+ffi.cdef [[
+struct lsdb_intf_pollfd { int fd; short events; short revents; };
+int poll(struct lsdb_intf_pollfd *fds, unsigned long nfds, int timeout);
+]]
 
 local _prefix = ubx.get_prefix()
 local PLUGIN_DIR = _prefix .. "/share/ubx/lsdb-intf.d"
@@ -71,8 +78,12 @@ local ctx
 
 -- bus connection and org.ubx.node vtable; set in start(), used by step/stop and plugins
 local bus, vt, ndname, stop_src, stopping
--- the D-Bus connection is gone: it can not be reopened while running
+-- the D-Bus connection is gone, step reconnects every reconnect_ms
 local bus_lost
+local reconnect_ms = RECONNECT_MS
+local reconnect_warned
+-- non-builtin plugins in load order, reloaded after a reconnect
+local plugin_order = {}
 
 local function vt_errhdl(e, bt, ctx)
    local estr = tostring(e)
@@ -536,6 +547,7 @@ local function do_load_plugin(name)
       error(pvt, 0)
    end
    plugins_reg[name] = { vt=pvt, mod=mod }
+   plugin_order[#plugin_order+1] = name
    ubx.info(vt.nd, "lsdb-intf", "loaded plugin '%s'", name)
 end
 
@@ -548,6 +560,9 @@ local function do_unload_plugin(name)
    ubx.info(vt.nd, "lsdb-intf", "unloaded plugin '%s'", name)
    p.vt:unref()
    plugins_reg[name] = nil
+   for i, n in ipairs(plugin_order) do
+      if n == name then table.remove(plugin_order, i) break end
+   end
 end
 
 local function load_plugin(vt, name) do_load_plugin(name) end
@@ -702,6 +717,74 @@ function init(block)
       return false
    end
    block:config_add("plugins", "semicolon-separated list of plugin module names to load at startup", "char")
+   block:config_add("reconnect_ms", "retry interval after a lost D-Bus connection [ms] (default: 5000)", "uint32_t")
+   return true
+end
+
+-- open the bus and serve the node and plugin manager on it
+local function bus_up(nd, blkname)
+   bus = lsdb.open()
+   bus_lost = false
+   -- luablock writes stop_fd on stop: leave step. not exit_loop:
+   -- sd-event exit closes the bus, which stop still needs
+   stop_src = bus:add_io(stop_fd, EPOLLIN, function() stopping = true end)
+   bus:request_name(fmt(SERVICE, ndname))
+
+   vt = lsdb.server.new(bus, "/", intf, vt_errhdl)
+   vt.nd = nd
+   vt.blkname = blkname
+   vt:emitAllPropertiesChanged()
+   plugins_reg["org.ubx.node"] = { vt=vt, builtin=true }
+
+   local vt_pm = lsdb.server.new(bus, "/", pluginmgr_intf, vt_errhdl)
+   plugins_reg["org.ubx.pluginmanager"] = { vt=vt_pm, builtin=true }
+
+   make_ctx()
+end
+
+-- drop everything that belongs to a lost connection. Plugins get
+-- their cleanup, their objects lived on the old bus
+local function bus_drop()
+   for _, name in ipairs(plugin_order) do
+      local p = plugins_reg[name]
+      if p then plugin_cleanup(name, p.mod) end
+   end
+   plugins_reg = {}
+   vt, stop_src, bus, ctx = nil, nil, nil, nil
+   -- event sources hold the bus until their finalizers ran
+   collectgarbage()
+   collectgarbage()
+end
+
+-- wait up to ms for stop_fd, true if the block is being stopped
+local function wait_stop(ms)
+   local pfd = ffi.new("struct lsdb_intf_pollfd[1]", {{ fd=stop_fd, events=POLLIN }})
+   return ffi.C.poll(pfd, 1, ms) > 0
+end
+
+-- reopen the bus and reload the plugins, false if the bus is not back
+local function reconnect(nd, blkname)
+   local names = plugin_order
+   plugin_order = {}
+   local ok, e = pcall(bus_up, nd, blkname)
+   if not ok then
+      plugin_order = names
+      bus_drop()
+      bus_lost = true
+      -- a failure that persists (name owned, policy) must show once
+      local log = reconnect_warned and ubx.debug or ubx.warn
+      log(nd, "lsdb-intf", "reconnect failed: %s", tostring(e))
+      reconnect_warned = true
+      return false
+   end
+   for _, name in ipairs(names) do
+      local pok, perr = pcall(do_load_plugin, name)
+      if not pok then
+	 ubx.err(nd, "lsdb-intf", "failed to reload plugin '%s': %s", name, tostring(perr))
+      end
+   end
+   reconnect_warned = false
+   ubx.notice(nd, "lsdb-intf", "D-Bus connection restored")
    return true
 end
 
@@ -721,23 +804,12 @@ function start(block)
       bus = nil
    end
 
-   bus = lsdb.open()
-   bus_lost = false
-   -- luablock writes stop_fd on stop: leave step. not exit_loop:
-   -- sd-event exit closes the bus, which stop still needs
-   stop_src = bus:add_io(stop_fd, EPOLLIN, function() stopping = true end)
-   bus:request_name(fmt(SERVICE, ndname))
+   local rc = ubx.block_config_get(block, "reconnect_ms")
+   local v = rc and ubx.data_tolua(rc.value)
+   reconnect_ms = (type(v) == 'number' and v > 0) and v or RECONNECT_MS
+   reconnect_warned = false
 
-   vt = lsdb.server.new(bus, "/", intf, vt_errhdl)
-   vt.nd = nd
-   vt.blkname = ubx.safe_tostr(block.name)
-   vt:emitAllPropertiesChanged()
-   plugins_reg["org.ubx.node"] = { vt=vt, builtin=true }
-
-   local vt_pm = lsdb.server.new(bus, "/", pluginmgr_intf, vt_errhdl)
-   plugins_reg["org.ubx.pluginmanager"] = { vt=vt_pm, builtin=true }
-
-   make_ctx()
+   bus_up(nd, ubx.safe_tostr(block.name))
 
    local c = ubx.block_config_get(block, "plugins")
    if c then
@@ -756,9 +828,14 @@ function start(block)
    return true
 end
 
--- runs the bus until the block is stopped or the connection is lost
+-- runs the bus until the block is stopped or the connection is lost.
+-- After a loss, try to reconnect every reconnect_ms
 function step(block)
-   if bus_lost then return end
+   block = ffi.cast("ubx_block_t*", block)
+   if bus_lost then
+      if wait_stop(reconnect_ms) then return end
+      if not reconnect(block.nd, ubx.safe_tostr(block.name)) then return end
+   end
    stopping = false
    local ok, e = pcall(function()
 	 repeat bus:run(USEC_INFINITY) until stopping
@@ -766,8 +843,9 @@ function step(block)
    if ok then return end
    if lsdb.parse_err(tostring(e)) ~= err.DISCONNECTED then error(e, 0) end
    bus_lost = true
-   ubx.err(ffi.cast("ubx_block_t*", block).nd, "lsdb-intf",
-	   "D-Bus connection lost, interface down until restart")
+   bus_drop()
+   ubx.err(block.nd, "lsdb-intf",
+	   "D-Bus connection lost, reconnecting every %d ms", reconnect_ms)
 end
 
 function stop(block)
@@ -776,7 +854,9 @@ function stop(block)
    local names = {}
    for name in pairs(plugins_reg) do names[#names+1] = name end
    for _, name in ipairs(names) do do_unload_plugin(name) end
+   plugin_order = {}
    if not bus_lost then bus:release_name(fmt(SERVICE, ndname)) end
+   bus_lost = false
    bus = nil
    stop_src = nil
 end
@@ -787,6 +867,7 @@ function cleanup(block)
       bus = nil
    end
    plugins_reg = {}
+   plugin_order = {}
    wpccs = {}
    rppcs = {}
    vt = nil

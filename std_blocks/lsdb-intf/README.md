@@ -2,6 +2,13 @@
 
 Exposes a ubx node over D-Bus using the lsdbus Lua bindings.
 
+When the D-Bus connection is lost (e.g. the bus daemon restarts), the
+block logs an error and retries to reconnect every `reconnect_ms` (config,
+default 5000 ms). The first failed attempt is logged as a warning, later ones
+at debug level. On success it registers the node again and reloads the plugins
+loaded before. A plugin that fails to reload is logged as an error and dropped:
+later reconnects do not retry it, load it again with `ubx-dbus -p`.
+
 ## Examples
 
 ### Start
