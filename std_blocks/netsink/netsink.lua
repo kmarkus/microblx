@@ -509,9 +509,9 @@ function stop(b)
    handlers_by_type = {}
 end
 
+-- portlist and has_ts_port belong to preinit: init after cleanup
+-- reuses them, preexit drops them with the lua_State
 function cleanup(b)
-   portlist = {}
-   has_ts_port = false
    transport = nil
    encode = nil
 end

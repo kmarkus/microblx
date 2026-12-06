@@ -152,6 +152,28 @@ function TestNetsink:Test_json_ts_from_port()
    lu.assert_almost_equals(o.a, 42.0, 1e-9)
 end
 
+--- cleanup and init again: the ports built in preinit still stream
+function TestNetsink:Test_json_after_reinit()
+   local sink, udp_port = launch_sink("ports = { ts='double', a='double' }")
+   local rx = make_receiver(udp_port)
+
+   lu.assert_equals(ubx.block_tostate(sink, 'preinit'), 0)
+   local p_ts = ubx.port_clone_conn(sink, "ts", 1, nil, 7, 0)
+   local p_a  = ubx.port_clone_conn(sink, "a",  1, nil, 7, 0)
+   lu.assert_equals(ubx.block_tostate(sink, 'active'), 0)
+
+   p_ts:write(2.5)
+   p_a:write(7.0)
+   sink:do_step()
+
+   local o = recv(rx, json.decode)
+   ffi.C.close(rx)
+
+   lu.assert_not_nil(o)
+   lu.assert_almost_equals(o.ts, 2.5, 1e-9)
+   lu.assert_almost_equals(o.a, 7.0, 1e-9)
+end
+
 --- one step drains ALL buffered samples in FIFO order (decoupled sink)
 function TestNetsink:Test_json_drains_all_buffered()
    local sink, udp_port = launch_sink("ports = { ts='double', a='double' }")
