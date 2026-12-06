@@ -560,6 +560,9 @@ Other changes:
 - `lsdb-intf`: reconnects after a lost D-Bus connection, every
   `reconnect_ms` (new config, default 5000), and reloads the plugins
   loaded before.
+- `lsdb-intf` `Trigger` / `ubx-dbus -t`: **incompatible**, refuses
+  triggers that own a thread and blocks stepped by an active trigger
+  thread: the second step ran concurrently with the thread's.
 - **incompatible** (ABI): `struct ubx_chain` `every_cnt` and `struct
   ubx_tstat` `cnt` are `uint64_t`, and `ubx_ts_div` takes a `uint64_t`
   divisor. `every_cnt` wrapped after 2^32 steps, and on 32-bit `cnt`

@@ -964,6 +964,45 @@ return bd.system {
    assert_true(cblocks_contains(_proxy.CBlocks, "t1"))
 end
 
+-- a block stepped by a thread (directly or via a passive trigger) or
+-- owning one must not be stepped concurrently from D-Bus
+function TestLsdbIntf:test_trigger_thread_stepped_fails()
+   _nd, _lsdb_blk, _bus, _proxy, _pm_proxy = create_node("test_trig_stepped")
+
+   ubx.load_module(_nd, "ptrig")
+   ubx.load_module(_nd, "trig")
+   local sys = bd.load_str([[
+return bd.system {
+   imports = { "stdtypes", "lfrb", "threshold", "ptrig", "trig" },
+   blocks = {
+      { name = "t1", type = "ubx/threshold" },
+      { name = "t2", type = "ubx/threshold" },
+      { name = "tr", type = "ubx/trig" },
+      { name = "pt", type = "ubx/ptrig" },
+   },
+   configurations = {
+      { name = "t1", config = { threshold = 5.0 } },
+      { name = "t2", config = { threshold = 5.0 } },
+      { name = "tr", config = { chain0 = { { b="#t2" } } } },
+      { name = "pt", config = { period = { sec=0, usec=1000 },
+				chain0 = { { b="#t1" }, { b="#tr" } } } },
+   },
+}
+]], 'lua')
+   sys:launch{ nd=_nd }
+
+   assert_error_msg_contains("is triggered by active block 'pt'",
+      function() _proxy('Trigger', { "t1" }) end)
+   assert_error_msg_contains("is triggered by active block 'pt'",
+      function() _proxy('Trigger', { "t2" }) end)
+   assert_error_msg_contains("runs its own thread",
+      function() _proxy('Trigger', { "pt" }) end)
+
+   -- stopped trigger: stepping its triggees is fine again
+   _proxy('SwitchState', "pt", "inactive")
+   _proxy('Trigger', { "t1", "t2" })
+end
+
 function TestLsdbIntf:test_switch_state_errors()
    _nd, _lsdb_blk, _bus, _proxy, _pm_proxy = create_node("test_switch_errors")
 

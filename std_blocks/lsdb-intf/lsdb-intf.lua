@@ -167,6 +167,14 @@ local function trigger_blocks(vt, blocks)
    for _,name in ipairs(blocks) do
       check_not_self(vt, name)
       local b = check_block(vt, name)
+      -- a second, concurrent step would race the thread stepping it
+      if ubx.block_istrigger(b) and ubx.block_isactive(b) then
+	 lsdb.throw(err.INVALID_ARGS, "trigger '%s' runs its own thread, can not trigger it", name)
+      end
+      local tb = ubx.block_triggered_by(vt.nd, b)
+      if tb then
+	 lsdb.throw(err.INVALID_ARGS, "block '%s' is triggered by active block '%s'", name, tb)
+      end
       if b:do_step() ~= 0 then
 	 lsdb.throw(err.FAILED, "failed to trigger block '%s'", name)
       end

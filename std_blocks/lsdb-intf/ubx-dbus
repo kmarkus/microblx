@@ -662,8 +662,9 @@ Examples:
   ubx-dbus --load-usc=mymodel.usc --params
   ubx-dbus --load-usc=mymodel.usc -D PERIOD=500
 
-  # trigger a block once, then clear all except ptrig0
-  ubx-dbus --trigger=ptrig0
+  # trigger a block not stepped by a thread once, then clear all
+  # except ptrig0
+  ubx-dbus --trigger=myblock
   ubx-dbus --clear=ptrig0
 
   # load a plugin by short name or absolute path
