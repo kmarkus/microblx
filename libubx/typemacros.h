@@ -204,6 +204,11 @@ int FUNCNAME(const ubx_block_t *b,					\
 		__atomic_store_n(&type_cache, type, __ATOMIC_RELAXED);	\
 	}								\
 									\
+	if (!cfg_settable(c)) {						\
+		ubx_err(b, "%s: config %s not settable in this state", __func__, cfg_name); \
+		return EWRONG_STATE;					\
+	}								\
+									\
 	ret = ubx_data_resize(c->value, len);				\
 									\
 	if (ret) {							\
