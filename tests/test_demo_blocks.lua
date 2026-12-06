@@ -52,4 +52,21 @@ function TestDemoBlocks:TestSkelletonStep()
    ubx.node_rm(nd)
 end
 
+-- cppdemo has an in-port foo and an out-port bar
+function TestDemoBlocks:TestCppdemoPorts()
+   local nd = ubx.node_create("TestCppdemoPorts", { loglevel=ffi.C.UBX_LOGLEVEL_ERR })
+   ubx.load_module(nd, "stdtypes")
+   local ok, m = pcall(ubx.load_module, nd, "cppdemo")
+   luaunit.skipIf(not ok and tostring(m):match("no module"), "cppdemo not built")
+   assert_equals(ok, true, m)
+   local b = ubx.block_create(nd, "ubx/cppdemo", "cpp1")
+   local foo = ubx.ubx.ubx_port_get(b, "foo")
+   local bar = ubx.ubx.ubx_port_get(b, "bar")
+   local foo_in = foo ~= nil and foo.in_type ~= nil
+   local bar_out = bar ~= nil and bar.out_type ~= nil
+   ubx.node_rm(nd)
+   assert_equals(foo_in, true)
+   assert_equals(bar_out, true)
+end
+
 if not _RUNNER then os.exit( luaunit.LuaUnit.run() ) end

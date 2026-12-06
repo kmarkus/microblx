@@ -23,8 +23,8 @@ ubx_proto_config_t cppdemo_config[] = {
 };
 
 ubx_proto_port_t cppdemo_ports[] = {
-    { .name="foo", .in_type_name="unsigned int", .doc="Out port writing foo unsigned ints" },
-    { .name="bar", .out_type_name="unsigned int", .doc="In port reading bar unsigned ints" },
+    { .name="foo", .in_type_name="unsigned int", .doc="In port reading foo unsigned ints" },
+    { .name="bar", .out_type_name="unsigned int", .doc="Out port writing bar unsigned ints" },
     { 0 },
 };
 
@@ -64,6 +64,7 @@ ubx_proto_block_t cppdemo_comp =
     .meta_data = cppdemo_meta,
     .type = BLOCK_TYPE_COMPUTATION,
     .configs = cppdemo_config,
+    .ports = cppdemo_ports,
     .init = cppdemo_init,
     .start = cppdemo_start,
     .stop = cppdemo_stop,
