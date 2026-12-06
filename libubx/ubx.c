@@ -350,7 +350,7 @@ int ubx_node_init(ubx_node_t *nd, const char *name, uint32_t attrs)
 
 	if (ubx_log_init(nd)) {
 		fprintf(stderr, "Error: failed to initalize logging.");
-		goto out;
+		return ret;
 	}
 
 	if (name == NULL) {
@@ -404,9 +404,12 @@ int ubx_node_init(ubx_node_t *nd, const char *name, uint32_t attrs)
 
 	ret = 0;
  out:
-	if (ret != 0 && nd->name_fd >= 0) {
-		close(nd->name_fd);
-		nd->name_fd = -1;
+	if (ret != 0) {
+		if (nd->name_fd >= 0) {
+			close(nd->name_fd);
+			nd->name_fd = -1;
+		}
+		ubx_log_cleanup(nd);
 	}
 
 	return ret;
@@ -524,6 +527,9 @@ void ubx_node_cleanup(ubx_node_t *nd)
  */
 void ubx_node_rm(ubx_node_t *nd)
 {
+	if (!(nd->attrs & ND_INITIALIZED))
+		return;
+
 	logf_info(nd, "removing node %s", nd->name);
 	ubx_node_cleanup(nd);
 	ubx_log_cleanup(nd);

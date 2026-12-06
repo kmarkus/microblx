@@ -534,7 +534,7 @@ end
 -- @param params *optional* table with keys: `mlockall` (bool), `dumpable` (bool), `loglevel` (number)
 -- @return `ubx_node_t`
 function M.node_create(name, params)
-   local nd = ffi.gc(ffi.new("ubx_node_t"), ubx.ubx_node_cleanup)
+   local nd = ffi.gc(ffi.new("ubx_node_t"), ubx.ubx_node_rm)
    params = params or {}
    local attrs=0
    if params.mlockall then attrs = bit.bor(attrs, ffi.C.ND_MLOCK_ALL) end
@@ -600,8 +600,8 @@ end
 
 --- Cleanup a node: cleanup and remove instances and unload modules.
 -- @param nd node info
+-- The finalizer still runs `ubx_node_rm`, which drops the log.
 function M.node_cleanup(nd)
-   ffi.gc(nd, nil)
    ubx.ubx_node_cleanup(nd)
    collectgarbage("collect")
 end
