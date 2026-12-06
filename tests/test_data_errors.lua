@@ -33,6 +33,15 @@ function TestDataErrors:test_data_set_beyond_bounds_no_resize()
    assert_false(ok, "expected error when writing beyond bounds without resize")
 end
 
+--- a resize whose byte size overflows fails and keeps the data
+function TestDataErrors:test_data_resize_overflow()
+   local d = ubx.data_alloc(nd, "double", 2)
+   ubx.data_set(d, { 1, 2 })
+   assert_false(ubx.data_resize(d, 2^61))
+   assert_equals(tonumber(d.len), 2)
+   assert_equals(ubx.data_tolua(d), { 1, 2 })
+end
+
 --- Test data_set rejects negative and fractional indices
 function TestDataErrors:test_data_set_invalid_index()
    local d = ubx.data_alloc(nd, "int32_t", 4)

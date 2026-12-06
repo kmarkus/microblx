@@ -1005,6 +1005,15 @@ int ubx_data_resize(ubx_data_t *d, long newlen)
 		return 0;
 	}
 
+	/* no bytes to hold, and realloc(p, 0) would free p */
+	if (d->type->size == 0) {
+		d->len = newlen;
+		return 0;
+	}
+
+	if ((size_t)newlen > SIZE_MAX / d->type->size)
+		return EINVALID_ARG;
+
 	newsz = (size_t)newlen * d->type->size;
 
 	ptr = realloc(d->data, newsz);
@@ -1058,6 +1067,9 @@ long data_size(const ubx_data_t *d)
 
 	if (d->type == NULL)
 		return EINVALID_TYPE;
+
+	if (d->type->size > 0 && d->len > LONG_MAX / (long)d->type->size)
+		return EINVALID_ARG;
 
 	return d->len * d->type->size;
 }

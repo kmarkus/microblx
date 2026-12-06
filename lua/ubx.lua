@@ -1600,9 +1600,15 @@ end
 -- @param d `ubx_data_t`
 -- @param newlen new array length
 -- @return `true` on success, `false` otherwise
+-- exclusive C limits for data lengths (long) and sizes (size_t), exact
+-- as doubles: Lua numbers beyond them are truncated on 32-bit instead
+-- of rejected
+local LONG_LIM = 2^(8 * ffi.sizeof("long") - 1)
+local SIZE_LIM = 2^(8 * ffi.sizeof("size_t"))
+
 function M.data_resize(d, newlen)
-   if ubx.ubx_data_resize(d, newlen) == 0 then return true
-   else return false end
+   if newlen >= LONG_LIM then return false end
+   return ubx.ubx_data_resize(d, newlen) == 0
 end
 
 -- Numeric integer cdata types accepted as scalar input to data_set.
