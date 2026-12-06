@@ -58,14 +58,15 @@ int skel_init(ubx_block_t *b)
 
 	struct skel_info *inf = (struct skel_info *)b->private_data;
 
+	/* foo is optional: NULL if unset */
 	len = cfg_getptr_foo_type(b, "foo", &inf->foo);
-	assert(len > 0);
+	assert(len >= 0);
 	(void) len;
 
-	inf->p_out = ubx_port_get(b, "foo_out");
+	inf->p_out = ubx_port_get(b, "out");
 	assert(inf->p_out != NULL);
 
-	inf->p_in = ubx_port_get(b, "foo_in");
+	inf->p_in = ubx_port_get(b, "in");
 	assert(inf->p_in != NULL);
 
 	return 0;
@@ -98,11 +99,12 @@ void skel_step(ubx_block_t *b)
 	len = read_foo_type(inf->p_in, &f);
 
 	if (len == 0) {
-		write_foo_type(inf->p_in, inf->foo);
+		if (inf->foo)
+			write_foo_type(inf->p_out, inf->foo);
 	} else if (len > 0) {
 		write_foo_type(inf->p_out, &f);
 	} else {
-		ubx_err(b, "error reading port foo_in");
+		ubx_err(b, "error reading port in");
 	}
 }
 
@@ -133,10 +135,10 @@ int skel_module_init(ubx_node_t *nd)
 
 void skel_module_cleanup(ubx_node_t *nd)
 {
-	for (long unsigned int i=0; i<ARRAY_SIZE(skel_types);	i++)
-		ubx_type_unregister(nd, skel_types[i].name);
+	ubx_block_unregister(nd, "ubx/skelleton");
 
-	ubx_block_unregister(nd, "ubx/threshold");
+	for (long unsigned int i=0; i<ARRAY_SIZE(skel_types); i++)
+		ubx_type_unregister(nd, skel_types[i].name);
 }
 
 UBX_MODULE_INIT(skel_module_init)

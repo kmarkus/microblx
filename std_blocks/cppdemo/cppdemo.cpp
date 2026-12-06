@@ -73,14 +73,15 @@ ubx_proto_block_t cppdemo_comp =
 
 static int cppdemo_init(ubx_node_t* nd)
 {
-    ubx_type_register(nd, &cpp_demo_type);
+    if (ubx_type_register(nd, &cpp_demo_type))
+        return -1;
     return ubx_block_register(nd, &cppdemo_comp);
 }
 
 static void cppdemo_cleanup(ubx_node_t *nd)
 {
-    ubx_type_unregister(nd, "cpp_demo_type");
     ubx_block_unregister(nd, "ubx/cppdemo");
+    ubx_type_unregister(nd, cpp_demo_type.name);
 }
 
 UBX_MODULE_INIT(cppdemo_init)
