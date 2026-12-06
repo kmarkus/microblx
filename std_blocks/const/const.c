@@ -145,16 +145,18 @@ static long const_read(ubx_block_t *i, ubx_data_t *data)
 		return EINVALID_TYPE;
 	}
 
-	if (inf->data_len != data->len) {
-		ubx_err(i, "%s:	invalid read dest len %lu (expected %lu)",
-			__func__, data->len, inf->data_len);
-	}
+	/* like the other iblocks: copy what fits, never over-read */
+	long len = (data->len < inf->data_len) ? data->len : inf->data_len;
+
+	if (data->len < inf->data_len)
+		ubx_err(i, "%s: only copying %ld array elements of %ld",
+			__func__, len, inf->data_len);
 
 	/* check for a new value on 'in' to update the held constant */
 	__port_read(inf->p_in, inf->data);
 
-	memcpy(data->data, inf->data->data, data_size(data));
-	return inf->data_len;
+	memcpy(data->data, inf->data->data, len * inf->data->type->size);
+	return len;
 }
 #else /* cblock */
 void const_step(ubx_block_t *b)

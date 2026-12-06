@@ -174,6 +174,16 @@ function TestConst:TestIConstArray()
    assert_equals(tonumber(n), DATA_LEN)
    assert_equals(rdat:tolua(), { 100, 200, 300 })
 
+   -- a longer dest gets the held value, without over-reading it
+   local big = ubx.data_alloc(nd, "int", DATA_LEN + 1)
+   assert_equals(tonumber(ic.read(ic, big)), DATA_LEN)
+   assert_equals(big:tolua(), { 100, 200, 300, 0 })
+
+   -- a shorter dest gets what fits
+   local small = ubx.data_alloc(nd, "int", 1)
+   assert_equals(tonumber(ic.read(ic, small)), 1)
+   assert_equals(small:tolua(), 100)
+
    ubx.node_rm(nd)
 end
 
