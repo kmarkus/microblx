@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <string.h>
 
 #include "ubx.h"
 
@@ -21,30 +22,18 @@
 char fifometa[] =
 	"{ doc='a FIFO buffered, in-process interaction.',"
 	"  description=[[This FIFO interaction serves as an example interaction."
-	"               Although functional, it does not scale well to multiple"
-	"               reader/writers. For that case, ubx/lfrb should"
-	"               be preferred.]],"
+	"               It is simple and protected by a mutex, but does not"
+	"               scale well to multiple reader/writers. For that"
+	"               case, ubx/lfrb should be preferred.]],"
 	"  realtime=false,"
 	"}";
 
 /* configuration */
 ubx_proto_config_t fifo_config[] = {
-	{ .name = "fifo_size", .type_name = "uint32_t" },
-	{ .name = "overrun_policy", .type_name = "uint32_t" },
+	{ .name = "fifo_size", .type_name = "uint32_t", .max = 1, .doc = "size in bytes (default: 16)" },
+	{ .name = "overrun_policy", .type_name = "uint32_t", .max = 1,
+	  .doc = "on overrun: 1 drop the new data, 2 drop the oldest (default)" },
 	{ 0 },
-};
-
-/* interaction private data */
-struct fifo_block_info {
-	int mode;		/* circular, ... */
-	long size;		/* size in bytes */
-	uint8_t *buff;
-	uint8_t *rdptr;
-	uint8_t *wrptr;
-	const ubx_type_t *type;	/* the type handled, set on first write */
-	uint32_t overrun_policy;
-	pthread_mutex_t mutex;	/* naive mutex implementation */
-	unsigned long overruns;	/* stats */
 };
 
 enum {
@@ -52,189 +41,171 @@ enum {
 	DROP_OLD = 2,
 };
 
+/* interaction private data */
+struct fifo_block_info {
+	uint8_t *buff;
+	long size;		/* size in bytes */
+	long rd;		/* read offset */
+	long used;		/* bytes in the fifo */
+	const ubx_type_t *type;	/* the type handled, set on first write */
+	uint32_t overrun_policy;
+	pthread_mutex_t mutex;
+	unsigned long overruns;	/* stats */
+};
+
 /* init */
 static int fifo_init(ubx_block_t *i)
 {
-	int len, ret = -1;
+	long len;
 	const uint32_t *val;
 	struct fifo_block_info *bbi;
 
-	i->private_data = calloc(1, sizeof(struct fifo_block_info));
-	if (i->private_data == NULL) {
+	bbi = calloc(1, sizeof(struct fifo_block_info));
+	if (bbi == NULL) {
 		ubx_err(i, "failed to alloc fifo_block_info");
-		goto out;
+		return EOUTOFMEM;
 	}
 
-	bbi = (struct fifo_block_info *)i->private_data;
-	pthread_mutex_init(&bbi->mutex, NULL);
-
 	len = cfg_getptr_uint32(i, "fifo_size", &val);
-
 	bbi->size = (len > 0) ? *val : 16;
 
+	len = cfg_getptr_uint32(i, "overrun_policy", &val);
+	bbi->overrun_policy = (len > 0) ? *val : DROP_OLD;
+
 	if (bbi->size == 0) {
-		ubx_err(i, "%s: invalid config fifo_size 0", i->name);
-		goto out_free_priv_data;
+		ubx_err(i, "invalid config fifo_size 0");
+		goto out_free;
+	}
+
+	if (bbi->overrun_policy != DROP_NEW && bbi->overrun_policy != DROP_OLD) {
+		ubx_err(i, "invalid overrun_policy %u", bbi->overrun_policy);
+		goto out_free;
 	}
 
 	bbi->buff = malloc(bbi->size);
 	if (bbi->buff == NULL) {
 		ubx_err(i, "failed to allocate fifo");
-		goto out_free_priv_data;
+		goto out_free;
 	}
 
-	/* set to empty */
-	bbi->rdptr = bbi->wrptr = bbi->buff;
-	bbi->type = NULL;
-
+	pthread_mutex_init(&bbi->mutex, NULL);
+	i->private_data = bbi;
 	ubx_debug(i, "allocated fifo of size %ld", bbi->size);
-	ret = 0;
-	goto out;
+	return 0;
 
- out_free_priv_data:
-	free(i->private_data);
- out:
-	return ret;
-};
+ out_free:
+	free(bbi);
+	return EINVALID_CONFIG;
+}
 
 /* cleanup */
 static void fifo_cleanup(ubx_block_t *i)
 {
-	struct fifo_block_info *bbi = (struct fifo_block_info *)i->private_data;
+	struct fifo_block_info *bbi = i->private_data;
 
+	pthread_mutex_destroy(&bbi->mutex);
 	free(bbi->buff);
 	free(bbi);
+	i->private_data = NULL;
 }
 
-#define empty_space(bbi)				\
-	((bbi->wrptr >= bbi->rdptr)			\
-	 ? (bbi->size - (bbi->wrptr - bbi->rdptr))	\
-	 : (bbi->rdptr - bbi->wrptr))
+/* copy len bytes into the fifo at offset off, wrapping around */
+static void ring_put(struct fifo_block_info *bbi, long off, const uint8_t *src, long len)
+{
+	long n = MIN(len, bbi->size - off);
 
-#define used_space(bbi)					\
-	((bbi->wrptr < bbi->rdptr)			\
-	 ? (bbi->size - (bbi->rdptr - bbi->wrptr))	\
-	 : (bbi->wrptr - bbi->rdptr))
+	memcpy(&bbi->buff[off], src, n);
+	memcpy(bbi->buff, &src[n], len - n);
+}
 
-/* write */
+/* copy len bytes out of the fifo from offset off, wrapping around */
+static void ring_get(struct fifo_block_info *bbi, long off, uint8_t *dst, long len)
+{
+	long n = MIN(len, bbi->size - off);
+
+	memcpy(dst, &bbi->buff[off], n);
+	memcpy(&dst[n], bbi->buff, len - n);
+}
+
+/* write: store the whole msg or nothing */
 static void fifo_write(ubx_block_t *i, const ubx_data_t *msg)
 {
-	int ret;
-	long len, empty, len2 = 0;
-	struct fifo_block_info *bbi = (struct fifo_block_info *)i->private_data;
-
-	ret = pthread_mutex_lock(&bbi->mutex);
-	if (ret != 0) {
-		ERR2(ret, "failed to lock mutex");
-		goto out;
-	}
+	long len, drop;
+	struct fifo_block_info *bbi = i->private_data;
 
 	len = data_size(msg);
+
+	if (len <= 0)
+		return;
+
+	pthread_mutex_lock(&bbi->mutex);
 
 	if (len > bbi->size) {
 		ubx_err(i, "can't store %ld bytes of data in a %ld size buffer", len, bbi->size);
 		goto out_unlock;
 	}
 
-	/* remember type, this should better happen in preconnect-hook. */
+	/* the type is fixed by the first write */
 	if (bbi->type == NULL) {
-		ubx_debug(i, "SETTING type to msg->type = %p, %s",
-			msg->type, msg->type->name);
 		bbi->type = msg->type;
+	} else if (msg->type != bbi->type) {
+		ubx_err(i, "invalid write type '%s' (expected '%s')",
+			get_typename(msg), bbi->type->name);
+		goto out_unlock;
 	}
 
-	/* enough space? */
-	empty = empty_space(bbi);
-
-	if (empty < len) {
+	if (bbi->size - bbi->used < len) {
 		bbi->overruns++;
 
 		if (bbi->overrun_policy == DROP_NEW) {
-			ubx_debug(i, "fifo overrun (#%ld), dropping new data.", bbi->overruns);
-			goto out_unlock;
-		} else if (bbi->overrun_policy == DROP_OLD) {
-			/* fake a read of len and deal with wrapping */
-			bbi->rdptr += len;
-			if (bbi->rdptr > bbi->buff + bbi->size)
-				bbi->rdptr -= bbi->size;
-			ubx_debug(i, "fifo overrun (#%ld), dropping old data.", bbi->overruns);
-		} else {
-			ubx_err(i, "unknown overrun_policy 0x%x", bbi->overrun_policy);
+			ubx_debug(i, "fifo overrun (#%lu), dropping new data", bbi->overruns);
 			goto out_unlock;
 		}
+
+		/* drop the oldest whole elements to make room */
+		drop = len - (bbi->size - bbi->used);
+		drop = (drop + bbi->type->size - 1) / bbi->type->size * bbi->type->size;
+		drop = MIN(drop, bbi->used);
+		bbi->rd = (bbi->rd + drop) % bbi->size;
+		bbi->used -= drop;
+		ubx_debug(i, "fifo overrun (#%lu), dropped %ld old bytes", bbi->overruns, drop);
 	}
 
-	/* once we get here, there is enough free space.
-	 * two possible cases:
-	 *    1. continous free space available for write of len
-	 *    2. non-continous, need to wrap around to write chunk 2.
-	 */
-
-	/* compute length of chunk 2 write */
-	if (bbi->wrptr > bbi->rdptr) {
-		len2 = len - (bbi->buff + bbi->size - bbi->wrptr);
-		len2 = (len2 > 0) ? len2 : 0;
-		len = (len2 > 0) ? len - len2 : len;
-	}
-
-	ubx_debug(i, "empty=%ld, len=%ld, len2=%ld\n", empty, len, len2);
-
-	/* chunk 1 */
-	memcpy(bbi->wrptr, msg->data, len);
-	bbi->wrptr = (bbi->wrptr + len >= bbi->buff + bbi->size) ? bbi->buff : &bbi->wrptr[len];
-
-	/* chunk 2 ?*/
-	if (len2 > 0) {
-		memcpy(bbi->buff, &(((uint8_t *)msg->data)[len]), len2);
-		bbi->wrptr = &bbi->buff[len2];
-	}
+	ring_put(bbi, (bbi->rd + bbi->used) % bbi->size, msg->data, len);
+	bbi->used += len;
 
  out_unlock:
 	pthread_mutex_unlock(&bbi->mutex);
- out:
-	return;
 }
 
-/* read */
+/* read: as many whole elements as are available and fit into msg */
 static long fifo_read(ubx_block_t *i, ubx_data_t *msg)
 {
-	int ret = 0;
-	unsigned long readsz = 0, readsz1 = 0, readsz2 = 0, used;
-	struct fifo_block_info *bbi = (struct fifo_block_info *)i->private_data;
+	long ret = 0, n, readsz;
+	struct fifo_block_info *bbi = i->private_data;
 
-	ret = pthread_mutex_lock(&bbi->mutex);
-	if (ret != 0) {
-		ERR2(ret, "failed to lock mutex");
-		goto out;
-	}
+	pthread_mutex_lock(&bbi->mutex);
 
-	if (bbi->rdptr == bbi->wrptr)
+	if (bbi->used == 0)
 		goto out_unlock;
 
 	if (msg->type != bbi->type) {
-		ubx_err(i, "invalid read type '%s' (expected '%s'",
+		ubx_err(i, "invalid read type '%s' (expected '%s')",
 			get_typename(msg), bbi->type->name);
 		ret = ETYPE_MISMATCH;
 		goto out_unlock;
 	}
 
-	/* bytes */
-	used = used_space(bbi);
-	readsz = (used < readsz) ? used : readsz;
+	n = MIN(msg->len, bbi->used / (long)bbi->type->size);
+	readsz = n * bbi->type->size;
 
-	/* chunk 2*/
-	if (bbi->rdptr > bbi->wrptr) {
-		readsz2 = readsz - (bbi->buff + bbi->size - bbi->wrptr);
-		readsz1 = readsz - readsz2;
-	}
+	ring_get(bbi, bbi->rd, msg->data, readsz);
+	bbi->rd = (bbi->rd + readsz) % bbi->size;
+	bbi->used -= readsz;
+	ret = n;
 
-	memcpy(msg->data, bbi->rdptr, readsz1);
-	bbi->rdptr = &bbi->buff[readsz1];
-
-	ret = readsz/bbi->type->size;		/* compute # elements read */
  out_unlock:
 	pthread_mutex_unlock(&bbi->mutex);
- out:
 	return ret;
 }
 
