@@ -245,7 +245,8 @@ end
 
 local function setup_zmq(nd, name, sndhwm)
    local uri = opt_str("uri", "tcp://*:9870")
-   local do_bind = opt_num("zmq_bind", 1) ~= 0   -- default: bind
+   -- not opt_num, which ignores 0
+   local do_bind = _G.zmq_bind == nil or (_G.zmq_bind ~= 0 and _G.zmq_bind ~= false)
 
    -- ffi.load("zmq") resolves to the unversioned libzmq.so, a
    -- dev-package symlink that production images don't ship, so fall

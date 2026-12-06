@@ -299,6 +299,7 @@ int zmq_ctx_term(void *c);
 void *zmq_socket(void *c, int type);
 int zmq_close(void *s);
 int zmq_connect(void *s, const char *addr);
+int zmq_bind(void *s, const char *addr);
 int zmq_setsockopt(void *s, int option, const void *val, size_t len);
 int zmq_getsockopt(void *s, int option, void *val, size_t *len);
 int zmq_recv(void *s, void *buf, size_t len, int flags);
@@ -380,6 +381,29 @@ function TestNetsink:Test_zmq_json_topic()
    lu.assert_equals(#m, 2)
    lu.assert_equals(m[1], "sink")
    lu.assert_almost_equals(json.decode(m[2]).a, 42.0, 1e-9)
+end
+
+--- zmq_bind=0 connects to a bound subscriber
+function TestNetsink:Test_zmq_connect()
+   if not has_zmq then return end
+   local uri = ipc_uri()
+   local ctx = zmq.zmq_ctx_new()
+   local s = zmq.zmq_socket(ctx, ZMQ_SUB)
+   local tmo = ffi.new("int[1]", 20)
+   zmq.zmq_setsockopt(s, ZMQ_RCVTIMEO, tmo, ffi.sizeof(tmo))
+   zmq.zmq_setsockopt(s, ZMQ_SUBSCRIBE, "", 0)
+   lu.assert_equals(zmq.zmq_bind(s, uri), 0)
+   local sub = { ctx=ctx, s=s }
+
+   local sink = launch_sink("ports = { a='double' }",
+			    ("transport='zmq'\nuri='%s'\nzmq_bind=0\n"):format(uri))
+   local p_a = ubx.port_clone_conn(sink, "a", 1, nil, 7, 0)
+   lu.assert_equals(ubx.block_tostate(sink, 'active'), 0)
+
+   local m = exchange(sink, sub, function() p_a:write(3.0) end)
+   sub_close(sub)
+   lu.assert_not_nil(m)
+   lu.assert_almost_equals(json.decode(m[2]).a, 3.0, 1e-9)
 end
 
 --- subscribers filter on the configured topic
