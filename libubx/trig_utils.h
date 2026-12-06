@@ -103,7 +103,7 @@ struct ubx_chain {
 
 	/* internal, initialized via ubx_chain_init */
 	char id[UBX_TSTAT_ID_MAXLEN + 1];
-	unsigned int every_cnt;
+	uint64_t every_cnt;
 	struct ubx_tstat global_tstats;
 	struct ubx_tstat *blk_tstats;
 

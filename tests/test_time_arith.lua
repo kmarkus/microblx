@@ -145,6 +145,15 @@ function TestTimeArith:test_div_with_remainder()
    assert_equals(333333333, tn(tsres.nsec))
 end
 
+-- divisors >= 2^31 (tstat counts) stay positive, also on 32-bit
+function TestTimeArith:test_div_large()
+   local ts1= ubx_timespec{sec=2^30, nsec=0}
+   local tsres = ubx_timespec()
+   ubx.ts_div(ts1, 2^31, tsres)
+   assert_equals(0, tn(tsres.sec))
+   assert_equals(500000000, tn(tsres.nsec))
+end
+
 function TestTimeArith:test_div_by_zero()
    local ts1= ubx_timespec{sec=5, nsec=123}
    local tsres = ubx_timespec()

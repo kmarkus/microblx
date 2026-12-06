@@ -332,7 +332,7 @@ void ubx_ts_add(const struct ubx_timespec *ts1, const struct ubx_timespec *ts2,
  * @param div
  * @param out
  */
-void ubx_ts_div(const struct ubx_timespec *ts, const long div,
+void ubx_ts_div(const struct ubx_timespec *ts, const uint64_t div,
 		struct ubx_timespec *out)
 {
 	int64_t tmp_nsec;
@@ -345,7 +345,7 @@ void ubx_ts_div(const struct ubx_timespec *ts, const long div,
 
 	/* widen before multiplying: sec is a 32 bit long on ILP32 */
 	tmp_nsec = ((int64_t)ts->sec * NSEC_PER_SEC) + ts->nsec;
-	tmp_nsec /= div;
+	tmp_nsec /= (int64_t)div;
 	out->sec = tmp_nsec / NSEC_PER_SEC;
 	out->nsec = tmp_nsec % NSEC_PER_SEC;
 }

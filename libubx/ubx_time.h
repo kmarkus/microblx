@@ -11,7 +11,7 @@ int ubx_ts_cmp(const struct ubx_timespec *ts1, const struct ubx_timespec *ts2);
 void ubx_ts_norm(struct ubx_timespec *ts);
 void ubx_ts_sub(const struct ubx_timespec *ts1, const struct ubx_timespec *ts2, struct ubx_timespec *out);
 void ubx_ts_add(const struct ubx_timespec *ts1, const struct ubx_timespec *ts2, struct ubx_timespec *out);
-void ubx_ts_div(const struct ubx_timespec *ts, const long div, struct ubx_timespec *out);
+void ubx_ts_div(const struct ubx_timespec *ts, const uint64_t div, struct ubx_timespec *out);
 double ubx_ts_to_double(const struct ubx_timespec *ts);
 uint64_t ubx_ts_to_ns(const struct ubx_timespec *ts);
 uint64_t ubx_gettime_ns(void);
