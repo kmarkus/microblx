@@ -429,7 +429,8 @@ New blocks:
   buffers. See `std_blocks/netsink/README.md`.
 
 - `ubx/gpio`: Linux GPIO block via `libgpiod` v2
-- `ubx/iio`, `ubx/iio_buf`: Linux IIO (ADC/DAC/IMU/sensors) via `libiio`
+- `ubx/iio`, `ubx/iio_buf` (module `iio`): Linux IIO
+  (ADC/DAC/IMU/sensors) via `libiio`
 - `ubx/gps`: GPS block via `gpsd` shared memory interface
 - `ubx/math_float`: element-wise `math.h` functions for the `float` type
   (complement to the existing `ubx/math_double`)
@@ -553,6 +554,9 @@ Other changes:
 - `ubx/iconst`: a read into a shorter buffer copies what fits and
   returns that length (it returned the full length), a longer buffer
   is no longer over-read.
+- **incompatible** (vs. the 1.0.0 rcs): `ubx/iio_buf` is in the module
+  `iio`: import `iio` instead of `iio_buf`, and delete an installed
+  `iio_buf.so` (both register the same type and block).
 - `lsdb-intf`: reconnects after a lost D-Bus connection, every
   `reconnect_ms` (new config, default 5000), and reloads the plugins
   loaded before.

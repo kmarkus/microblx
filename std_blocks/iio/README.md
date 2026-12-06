@@ -3,7 +3,7 @@
 Linux Industrial I/O blocks using libiio for ADCs, DACs, IMUs, and
 pressure/temperature/humidity sensors.
 
-Two blocks are provided:
+Two blocks are provided, both in the module `iio`:
 
 | Block | Mode | Use when |
 |-------|------|----------|
@@ -178,7 +178,7 @@ If the device has a built-in trigger (e.g. most IMUs), leave `trigger` empty.
 
 ```lua
 return bd.system {
-   imports = { "stdtypes", "ptrig", "iio_buf" },
+   imports = { "stdtypes", "ptrig", "iio" },
    blocks = {
       { name="imu",  type="ubx/iio_buf" },
       { name="trig", type="ubx/ptrig" },

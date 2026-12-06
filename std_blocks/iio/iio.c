@@ -13,6 +13,7 @@
 
 #include "types/iio_config.h"
 #include "types/iio_config.h.hexarr"
+#include "iio_buf.h"
 
 ubx_type_t iio_channel_config_type = def_struct_type(struct ubx_iio_channel_config, &iio_config_h);
 def_type_accessors(iio_channel_config, struct ubx_iio_channel_config)
@@ -245,17 +246,29 @@ ubx_proto_block_t iio_comp = {
 	.step = iio_step,
 };
 
+/* one module for ubx/iio and ubx/iio_buf: they share the type */
 int iio_module_init(ubx_node_t *nd)
 {
 	if (ubx_type_register(nd, &iio_channel_config_type))
 		return -1;
-	return ubx_block_register(nd, &iio_comp);
+	if (ubx_block_register(nd, &iio_comp))
+		goto out_type;
+	if (iio_buf_register(nd))
+		goto out_iio;
+	return 0;
+
+out_iio:
+	ubx_block_unregister(nd, "ubx/iio");
+out_type:
+	ubx_type_unregister(nd, iio_channel_config_type.name);
+	return -1;
 }
 
 void iio_module_cleanup(ubx_node_t *nd)
 {
-	ubx_type_unregister(nd, iio_channel_config_type.name);
+	iio_buf_unregister(nd);
 	ubx_block_unregister(nd, "ubx/iio");
+	ubx_type_unregister(nd, iio_channel_config_type.name);
 }
 
 UBX_MODULE_INIT(iio_module_init)

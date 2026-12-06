@@ -19,13 +19,7 @@
 
 #include "ubx.h"
 
-#include "types/iio_config.h"
-#include "types/iio_config.h.hexarr"
-
-/* shared type with ubx/iio — tolerate duplicate registration */
-static ubx_type_t iio_buf_channel_config_type =
-	def_struct_type(struct ubx_iio_channel_config, &iio_config_h);
-def_type_accessors(iio_channel_config, struct ubx_iio_channel_config)
+#include "iio_buf.h"
 
 char iio_buf_meta[] =
 	"{ doc='Linux IIO buffered block: hardware-rate sampling via libiio buffers' }";
@@ -442,20 +436,13 @@ ubx_proto_block_t iio_buf_comp = {
 	.step     = iio_buf_step,
 };
 
-int iio_buf_module_init(ubx_node_t *nd)
+/* registered by the iio module, see iio.c */
+int iio_buf_register(ubx_node_t *nd)
 {
-	int ret = ubx_type_register(nd, &iio_buf_channel_config_type);
-	if (ret != 0 && ret != EALREADY_REGISTERED)
-		return -1;
 	return ubx_block_register(nd, &iio_buf_comp);
 }
 
-void iio_buf_module_cleanup(ubx_node_t *nd)
+void iio_buf_unregister(ubx_node_t *nd)
 {
-	ubx_type_unregister(nd, iio_buf_channel_config_type.name);
 	ubx_block_unregister(nd, "ubx/iio_buf");
 }
-
-UBX_MODULE_INIT(iio_buf_module_init)
-UBX_MODULE_CLEANUP(iio_buf_module_cleanup)
-UBX_MODULE_LICENSE_SPDX(BSD-3-Clause)
