@@ -17,6 +17,17 @@ end
 
 local M={}
 
+--- Convert a char buffer to a Lua string, up to the first NUL or
+-- `len` chars: the buffer need not be NUL terminated.
+-- @param p char pointer or array
+-- @param len buffer length in chars
+-- @return Lua string
+function M.strn(p, len)
+   local n = 0
+   while n < len and p[n] ~= 0 do n = n + 1 end
+   return ffi.string(p, n)
+end
+
 --- Custom cdata-to-Lua converter table.
 --
 -- Maps C type names to converter functions for use by tolua().
@@ -90,7 +101,10 @@ function M.tolua(cd, refct)
    end
 
    local function do_array(cd, refct)
-      if is_string(refct) then return ffi.string(cd) end
+      if is_string(refct) then
+	 if type(refct.size) ~= 'number' then return ffi.string(cd) end
+	 return M.strn(cd, refct.size)
+      end
       local res={}
       local num_elem=refct.size/refct.element_type.size
       for i=0,num_elem-1 do res[i+1]=M.tolua(cd[i]) end

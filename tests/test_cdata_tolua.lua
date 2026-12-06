@@ -29,6 +29,20 @@ function TestCdataTolua.teardownClass()
    nd = nil
 end
 
+-- an unterminated char array ends at its size
+function TestCdataTolua:test_char_array_unterminated()
+   ffi.cdef("struct test_unterm_str { char s[4]; int32_t x; };")
+   local v = ffi.new("struct test_unterm_str", { x=0x41 })
+   ffi.copy(v.s, "abcd", 4)
+   assert_equals(cdata.tolua(v), { s="abcd", x=0x41 })
+
+   local d = ubx.data_alloc(nd, "char", 4)
+   ffi.copy(d.data, "wxyz", 4)
+   assert_equals(ubx.data_tolua(d), "wxyz")
+   ffi.copy(d.data, "ab\0d", 4)
+   assert_equals(ubx.data_tolua(d), "ab")
+end
+
 function TestCdataTolua:test_vector()
    local init = {x=1,y=2,z=3}
    local v1 = ffi.new("struct kdl_vector", init)

@@ -1532,7 +1532,7 @@ function M.data_tolua(d)
 
    -- detect char arrays
    if d.type.type_class==ubx.TYPE_CLASS_BASIC and len>=1 and safe_tostr(d.type.name)=='char' then
-      res=safe_tostr(d.data)
+      res=cdata.strn(ffi.cast("const char*", d.data), len)
    else
       local ptrname = ffi.string(d.type.name).."*"
       local dptr = ffi.new(ptrname, d.data)
