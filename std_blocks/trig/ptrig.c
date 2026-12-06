@@ -795,12 +795,6 @@ int ptrig_handle_config(ubx_block_t *b)
 	assert(len >= 0);
 	inf->latency_stats = (len > 0) ? *latency_stats : 0;
 
-	/* share tstats_skip_first: same startup transient, same remedy */
-	const int *skip_first;
-	len = cfg_getptr_int(b, "tstats_skip_first", &skip_first);
-	assert(len >= 0);
-	inf->lat_skip_first = (len > 0 && *skip_first > 0) ? (unsigned int)*skip_first : 0;
-	inf->lat_skip = inf->lat_skip_first;
 
 	/* period / period_ns: exactly one of the two must be configured */
 	const struct ptrig_period *period;
@@ -987,6 +981,13 @@ int ptrig_start(ubx_block_t *b)
 
 	if (ret != 0)
 		goto out;
+
+	/* share tstats_skip_first: same startup transient, same remedy */
+	const int *skip_first;
+	long len = cfg_getptr_int(b, "tstats_skip_first", &skip_first);
+	assert(len >= 0);
+	inf->lat_skip_first = (len > 0 && *skip_first > 0) ? (unsigned int)*skip_first : 0;
+	inf->lat_skip = inf->lat_skip_first;
 
 	/* published to the thread by the mutex */
 	common_sync_init(b, &inf->sync);
