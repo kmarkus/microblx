@@ -1048,16 +1048,11 @@ int ubx_data_resize(ubx_data_t *d, long newlen)
 	if (newlen < 0)
 		return EINVALID_ARG;
 
-	/* keep the data in place: blocks may hold pointers to it */
-	if (newlen == oldlen)
-		return 0;
-
-	/* realloc(p, 0) frees p but returns NULL, so handle this
-	 * explicitly to avoid leaving d->data dangling */
-	if (newlen == 0) {
-		free(d->data);
-		d->data = NULL;
-		d->len = 0;
+	/* shrink in place: no allocation, and blocks may hold pointers
+	 * to the data. the buffer keeps its size until it grows again
+	 * or is freed */
+	if (newlen <= oldlen) {
+		d->len = newlen;
 		return 0;
 	}
 

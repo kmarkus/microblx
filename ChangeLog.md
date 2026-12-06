@@ -576,6 +576,14 @@ Other changes:
   `blockdiagram` drops its own references to node configs after
   configuring the blocks.
 - `ubx.config_add` takes optional `CONFIG_ATTR_*` attributes.
+- **incompatible**: `ubx.set_config`/`config_set` (and Lua `data_set`
+  with `resize`) set exactly the new value: a shorter value used to
+  leave the old tail, a struct table the fields it did not name, a
+  sparse table the old elements in between. Missing fields and
+  elements are now 0, `{}` unsets the config (length 0), and a set
+  that fails (bad value, failed resize) leaves the config unchanged.
+  `ubx_data_resize` shrinks in place, without reallocating. A char
+  config of length 1 reads back as a string.
 
 ## 0.9.2
 

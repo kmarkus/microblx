@@ -1525,7 +1525,7 @@ function M.data_tolua(d)
    local len=tonumber(d.len)
 
    -- detect char arrays
-   if d.type.type_class==ubx.TYPE_CLASS_BASIC and len>1 and safe_tostr(d.type.name)=='char' then
+   if d.type.type_class==ubx.TYPE_CLASS_BASIC and len>=1 and safe_tostr(d.type.name)=='char' then
       res=safe_tostr(d.data)
    else
       local ptrname = ffi.string(d.type.name).."*"
@@ -1645,61 +1645,123 @@ local STRING_TYPES = {
    ["int8_t"]=true, ["uint8_t"]=true,
 }
 
+-- data_set temporaries up to this size come from ffi.new, larger
+-- ones from calloc
+local SET_NEW_MAX = 65536
+
+-- element ctypes for data_set by type name: ffi.typeof parses its
+-- argument on every call, too slow for each port_write
+local set_ctypes = {}
+local function set_ctype(t)
+   local s = type_to_ctype_str(t)
+   local ct = set_ctypes[s]
+   if not ct then
+      local elem = ffi.typeof(s)
+      ct = { vla = ffi.typeof("$[?]", elem), ptr = ffi.typeof("$*", elem),
+	     size = ffi.sizeof(elem) }
+      set_ctypes[s] = ct
+   end
+   return ct
+end
+
 --- Assign a value to a `ubx_data_t`.
 -- Accepts Lua tables, strings, numbers, and integer cdata
 -- (`int8_t`..`int64_t` / `uint8_t`..`uint64_t`); follows LuaJIT FFI
 -- init rules.
 -- @param d `ubx_data_t`
 -- @param val value to assign
--- @param resize *optional* if `true`, resize the buffer to fit `val`
+-- @param resize *optional* if `true`, resize the buffer to the length
+-- of `val` (a shorter value shrinks it)
 -- @return cdata pointer to the (possibly reallocated) buffer
 function M.data_set(d, val, resize)
-
    -- find cdata of the target ubx_data
    local d_cdata = M.data_to_cdata(d)
    local val_type=type(val)
 
    if val_type=='table' then
+      -- length of the new value: highest index + 1, a struct is 1
+      local n, struct, cnt, allnum = 0, false, 0, true
+      local zero_based = val[0] ~= nil
       for k,v in pairs(val) do
-	 if type(k)~='number' then
-	    if d.len < 1 then
-	       if resize then
-		  M.data_resize(d, 1)
-		  d_cdata = M.data_to_cdata(d)
-	       else
-		  error("data_set: can't assign to null ubx_data_t")
-	       end
-	    end
-	    d_cdata[k]=v
-	 else
-	    local idx -- starting from zero
-	    if val[0] == nil then idx=k-1 else idx=k end
+	 cnt = cnt + 1
+	 if type(v) ~= 'number' then allnum = false end
+	 if type(k)=='number' then
+	    local idx = zero_based and k or k-1
 	    if idx < 0 or idx % 1 ~= 0 then
 	       error("data_set: invalid index "..tostring(k))
 	    end
-	    if idx >= d.len and not resize then
-	       error("data_set: attempt to index beyond bounds, index="..tostring(idx)..", len="..tostring(d.len)..". use resize=true?")
-	    elseif idx >= d.len and resize then
-	       M.data_resize(d, idx+1)
-	       d_cdata = M.data_to_cdata(d) -- pointer could have changed in realloc!
-	    end
-	    d_cdata[idx]=v
+	    if idx+1 > n then n = idx+1 end
+	 else
+	    struct = true
 	 end
       end
+      if struct then
+	 if n > 0 then error("data_set: table mixes fields and indices") end
+	 n = 1
+      end
+      if not resize and n > d.len then
+	 error("data_set: attempt to index beyond bounds, len="..tostring(n)..
+		  ", data len="..tostring(d.len)..". use resize=true?")
+      end
+
+      local ct = set_ctype(d.type)
+
+      -- dense numbers into a basic type can not fail: no temporary
+      if not struct and allnum and cnt == n and
+	 d.type.type_class == ffi.C.TYPE_CLASS_BASIC and n < LONG_LIM then
+	 if resize and not M.data_resize(d, n) then
+	    error("data_set: failed to resize to "..tostring(n))
+	 end
+	 d_cdata = ffi.cast(ct.ptr, d.data) -- realloc may have moved it
+	 for k,v in pairs(val) do d_cdata[zero_based and k or k-1] = v end
+	 return d_cdata
+      end
+
+      -- else build the new value zeroed first: an error leaves d
+      -- unchanged, and missing fields or elements are 0, not old values
+      local esz = ct.size
+      if n >= LONG_LIM or n * esz >= SIZE_LIM then
+	 error("data_set: value too large, len="..tostring(n))
+      end
+      local tmp
+      if n * esz <= SET_NEW_MAX then
+	 tmp = ffi.new(ct.vla, n)
+      else
+	 -- calloc: a huge n fails with NULL, ffi.new zero-fills it
+	 tmp = ffi.C.calloc(n, esz)
+	 if tmp == nil then
+	    error("data_set: out of memory, len="..tostring(n))
+	 end
+	 tmp = ffi.gc(ffi.cast(ct.ptr, tmp), ffi.C.free)
+      end
+      if struct then
+	 tmp[0] = val
+      else
+	 for k,v in pairs(val) do tmp[zero_based and k or k-1] = v end
+      end
+
+      if resize and not M.data_resize(d, n) then
+	 error("data_set: failed to resize to "..tostring(n))
+      end
+      d_cdata = ffi.cast(ct.ptr, d.data) -- realloc may have moved it
+      ffi.copy(d_cdata, tmp, n * esz)
    elseif val_type=='string' then
       local tn = safe_tostr(d.type.name)
       if not STRING_TYPES[tn] then
 	 error(fmt("data_set: can't assign string '%s' to type %s", val, tn))
       end
       if d.len<#val+1 then
-	 M.data_resize(d, #val+1)
+	 if not M.data_resize(d, #val+1) then
+	    error("data_set: failed to resize to "..tostring(#val+1))
+	 end
 	 d_cdata = M.data_to_cdata(d) -- pointer could have changed in realloc!
       end
       ffi.copy(d_cdata, val)
+      if resize then M.data_resize(d, #val+1) end
    elseif val_type == 'number' or (val_type == 'cdata' and is_numeric_cdata(val)) then
       if d.len ~= 1 then
 	 if resize then
-	    M.data_resize(d, 1)
+	    if not M.data_resize(d, 1) then error("data_set: failed to resize to 1") end
 	    d_cdata = M.data_to_cdata(d)
 	 else
 	    error("data_set: can't assign scalar to array of len "..

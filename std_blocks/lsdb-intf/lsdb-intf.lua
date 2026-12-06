@@ -238,8 +238,6 @@ local function set_config(vt, block, config, value)
       lsdb.throw(err.FAILED, "%s.%s %s", block, config, ffi.string(why))
    end
 
-   -- config_set never shrinks (F58): truncate, then set
-   ubx.data_resize(c.value, 1)
    ubx.config_set(c, value)
 end
 

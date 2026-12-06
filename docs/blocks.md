@@ -242,6 +242,9 @@ in `init` (libubx keeps `b->loglevel`). The record is cleared by
   used by several blocks, via `ubx_config_assign`) can not be set, only
   assigned a new value (see [usc](usc.md)). A value assigned from Lua
   is shared with Lua until `ubx.data_release(d)` (or Lua's gc).
+- A set of a table value replaces the whole value: missing struct
+  fields and array elements are 0, `{}` unsets the config (length 0;
+  the buffer is kept until it grows or is freed).
 
 ## Reading and writing ports
 

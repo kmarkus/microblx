@@ -199,6 +199,74 @@ function TestConfigAttrs:test_resize_same_len_in_place()
    assert_equals(d.data, p)
 end
 
+-- a shrink only reduces the length: the data stays in place
+function TestConfigAttrs:test_shrink_in_place()
+   local d = ubx.data_alloc(nd, "int", 4)
+   ubx.data_set(d, { 1, 2, 3, 4 })
+   local p = d.data
+   assert_equals(ubx.data_resize(d, 1), true)
+   assert_equals(d.data, p)
+   assert_equals(ubx.data_resize(d, 0), true)
+   assert_equals(d.data, p)
+   lu.assert_true(d:isnull())
+   -- regrowing zeroes the new elements
+   assert_equals(ubx.data_resize(d, 3), true)
+   assert_equals(ubx.data_tolua(d), { 0, 0, 0 })
+end
+
+-- set_config sets the exact length of the new value (F58)
+function TestConfigAttrs:test_set_config_shrinks()
+   local b = ubx.block_create(nd, "ubx/ramp", "r")
+   ubx.set_config(b, "type_name", "a longer string")
+   ubx.set_config(b, "type_name", "double")
+   assert_equals(b:c("type_name"):tolua(), "double")
+   assert_equals(tonumber(b:c("type_name").value.len), 7)
+   assert_equals(ubx.block_tostate(b, 'preinit'), 0)
+   ubx.block_preinit(b)
+
+   ubx.set_config(b, "slope", { 1, 2, 3 })
+   assert_equals(b:c("slope"):tolua(), { 1, 2, 3 })
+   ubx.set_config(b, "slope", { 5 })
+   assert_equals(tonumber(b:c("slope").value.len), 1)
+   assert_equals(b:c("slope"):tolua(), 5)
+   ubx.set_config(b, "slope", {})
+   lu.assert_true(b:c("slope"):isnull())
+
+end
+
+-- a table set replaces the whole value, a failed set changes nothing
+function TestConfigAttrs:test_set_replaces_value()
+   local d = ubx.data_alloc(nd, "struct random_config", 1)
+   ubx.data_set(d, { min = 1, max = 2 }, true)
+   ubx.data_set(d, { max = 7 }, true)
+   assert_equals(ubx.data_tolua(d), { min = 0, max = 7 })
+
+   local a = ubx.data_alloc(nd, "int", 1)
+   ubx.data_set(a, { 1, 2, 3, 4 }, true)
+   ubx.data_set(a, { [1] = 9, [3] = 8 }, true)
+   assert_equals(ubx.data_tolua(a), { 9, 0, 8 })
+
+   lu.assert_error(ubx.data_set, a, { 5, 6, "x" }, true)
+   assert_equals(ubx.data_tolua(a), { 9, 0, 8 })
+
+   -- beyond memory, and beyond long/size_t on every target
+   for _,i in ipairs{ 2^40, 2^62 } do
+      lu.assert_error(ubx.data_set, a, { [i] = 3 }, true)
+      assert_equals(ubx.data_tolua(a), { 9, 0, 8 })
+   end
+
+   ubx.data_set(a, {}, true)
+   lu.assert_true(a:isnull())
+end
+
+-- an empty string reads back as a string
+function TestConfigAttrs:test_empty_string()
+   local d = ubx.data_alloc(nd, "char", 1)
+   ubx.data_set(d, "abc", true)
+   ubx.data_set(d, "", true)
+   assert_equals(ubx.data_tolua(d), "")
+end
+
 -- b->loglevel points into the config data, cleanup drops it: the
 -- config may change until the next init
 function TestConfigAttrs:test_loglevel_dropped_at_cleanup()
