@@ -2577,6 +2577,8 @@ int ubx_block_cleanup(ubx_block_t *b)
 	b->cleanup(b);
 
  out_ok:
+	/* init looks it up again, the config may change until then */
+	b->loglevel = NULL;
 	b->block_state = BLOCK_STATE_PREINIT;
 	ret = 0;
 
