@@ -23,12 +23,15 @@ constraints that must hold.
 
 - **configs**: blocks read them in `init`/`start` and cache pointers
   to the data, so setting a config of an active block would race
-  with its `step`, and a length change would free the buffer the
-  block still uses. `ubx.set_config`/`ubx.config_set` raise an error
-  and `ubx_config_assign` returns `EWRONG_STATE` for active blocks.
-  Stop the block (or its trigger), set it, start again. Values that
+  with its `step`, and a growing set would move the buffer the block
+  still uses. `ubx.set_config`/`ubx.config_set` raise an error and
+  `ubx_config_assign` returns `EWRONG_STATE` for active blocks, and
+  for configs read in `init` once the block is initialized. Stop the
+  block (or its trigger), cleanup if the config is read in `init`,
+  set it, init and start again (see [Blocks](blocks.md)). Values that
   must change at run time belong on an input port, like the ptrig
-  `period`. C code writing to config data directly is not checked.
+  `period`. Configs sharing a node config value can not be set at all.
+  C code writing to config data directly is not checked.
   The exception is `loglevel`: lsdb-intf `SetConfig` (`ubx-dbus -c
   BLOCK:loglevel:N`) writes it in place, if it was set before init.
 - **trigger chain contents**: stop the trigger first. To switch

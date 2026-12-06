@@ -1252,7 +1252,7 @@ local ubx_block_mt = {
 
       c = M.block_config_get,
       config_get = M.block_config_get,
-      config_add = ubx.ubx_config_add,
+      config_add = function(...) return M.config_add(...) end, -- defined below
       config_rm = ubx.ubx_config_rm,
 
       do_preinit = ubx.ubx_block_preinit,
@@ -1327,6 +1327,16 @@ function M.data_alloc(nd, type_name, num)
       error(ffi.string(nd.name)..": data_alloc: unknown type '"..safe_tostr(type_name).."'")
    end
    return M.__data_alloc(t, num)
+end
+
+--- Drop Lua's reference to a `ubx_data_t` now instead of at gc.
+-- After `config_assign(c, d)` Lua shares `d` with the config, which
+-- therefore can not be set until Lua drops it. `d` must not be used
+-- afterwards.
+-- @param d `ubx_data_t` from `data_alloc`
+function M.data_release(d)
+   ffi.gc(d, nil)
+   ubx.ubx_data_free(d)
 end
 
 -- per node (by pointer): cur_seqid at the last complete ffi_load_types scan
@@ -1773,21 +1783,30 @@ function M.config_isnull(c)
 end
 
 --- Set a configuration value (resizes buffer as needed).
--- **Errors** if the block is active: blocks read configs in
--- init/start. Use ports for values that change at runtime. Also
--- errors for a preinit config (`CONFIG_ATTR_PREINIT`) after preinit.
+-- **Errors** if setting it would not take effect: a config that the
+-- block's init looked up can only be set in state preinit, the
+-- others also while inactive; none while active; a preinit config
+-- (`CONFIG_ATTR_PREINIT`) only before preinit. Use ports for values that change at runtime.
 -- @param c `ubx_config_t`
 -- @param val value to assign (LuaJIT FFI init rules apply)
 function M.config_set(c, val)
-   if ubx.cfg_settable(c) == 0 then
-      if ubx.cfg_is_preinit(c) ~= 0 then
-	 error(fmt("set_config: %s.%s is a preinit config, it can not be set after preinit",
-		   ffi.string(c.block.name), ffi.string(c.name)))
-      end
-      error(fmt("set_config: block %s is active, stop it first (config %s)",
-		ffi.string(c.block.name), ffi.string(c.name)))
+   local why = ubx.cfg_settable_why(c)
+   if why ~= nil then
+      error(fmt("set_config: %s.%s %s", ffi.string(c.block.name),
+		ffi.string(c.name), ffi.string(why)))
    end
    return M.data_set(c.value, val, true)
+end
+
+--- Add a config to a block.
+-- @param b `ubx_block_t`
+-- @param name config name
+-- @param doc documentation string
+-- @param type_name name of the config type
+-- @param attrs *optional* `CONFIG_ATTR_*` (e.g. `CONFIG_ATTR_CHECKLATE`)
+-- @return 0 or error code
+function M.config_add(b, name, doc, type_name, attrs)
+   return ubx.ubx_config_add2(b, name, doc, type_name, 0, 0, attrs or 0)
 end
 
 --- Convert a `ubx_config_t` to a Lua table.

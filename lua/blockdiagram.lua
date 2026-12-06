@@ -32,7 +32,6 @@ local insert = table.insert
 local safets = ubx.safe_tostr
 
 -- node configuration
-local _NC = nil
 
 
 local function undef_log()
@@ -1401,8 +1400,10 @@ function system.launch(self, t)
    local ok, err = pcall(function()
       import_modules(nd, s)
       create_blocks(nd, s)
-      _NC = build_nodecfg_tab(nd, s)
-      configure_blocks(nd, s, _NC)
+      local NC = build_nodecfg_tab(nd, s)
+      configure_blocks(nd, s, NC)
+      -- drop our refs: a value's refcnt > 0 now means configs share it
+      for _,d in pairs(NC) do ubx.data_release(d) end
       connect_blocks(nd, s)
       late_checks(t, nd)
       if not t.nostart then system.startup(s, nd) end

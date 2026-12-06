@@ -8,7 +8,7 @@ local ubx=require "ubx"
 function init(block)
    print("init")
    for k=1,5 do
-      ubx.config_add(block, "xaoo"..tostring(k), "meta inf here", "int32_t", k)
+      ubx.config_add(block, "xaoo"..tostring(k), "meta inf here", "int32_t")
    end
 
    return true

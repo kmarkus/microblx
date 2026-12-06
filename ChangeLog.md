@@ -558,6 +558,24 @@ Other changes:
   divisor. `every_cnt` wrapped after 2^32 steps, and on 32-bit `cnt`
   went negative after 2^31, giving negative averages. Rebuild blocks
   that use them.
+- **incompatible**: a config that a block's `init` hook looks up
+  (`cfg_getptr_*`, `ubx_config_get_data`, Lua `b:c(name)`) can only be
+  set in state `preinit` until `cleanup`; the others also while
+  `inactive`, none while `active`. libubx observes the lookups, blocks
+  declare nothing. Before, every config could be set while `inactive`,
+  which the block ignored or, after a resize, read from freed memory.
+  `loglevel` counts as read in `init`. Configs settable while
+  `inactive` have their min/max checked again before `start`.
+  Migration: read configs that change between `stop` and `start` in
+  `start`, or cleanup first to change one read in `init` (see
+  [Blocks](docs/blocks.md)).
+- **incompatible**: a config that shares its value with other configs
+  (`refcnt > 0`, e.g. a usc node config used by several blocks) can
+  not be set any more, only assigned a new value: a set changed it for
+  every block, including active ones and ones that read it in `init`.
+  `blockdiagram` drops its own references to node configs after
+  configuring the blocks.
+- `ubx.config_add` takes optional `CONFIG_ATTR_*` attributes.
 
 ## 0.9.2
 

@@ -46,7 +46,9 @@ ubx_proto_config_t rnd_config[] = {
 ```
 
 `min` and `max` constrain the array length, checked before `init`
-(before `start` with `.attrs = CONFIG_ATTR_CHECKLATE`):
+(only before `start` with `.attrs = CONFIG_ATTR_CHECKLATE`), and
+again before `start` if the config can be set while `inactive` (see
+below):
 
 | min | max              | result                  |
 |-----|------------------|-------------------------|
@@ -200,21 +202,46 @@ int rnd_start(ubx_block_t *b)
 ```
 
 Copying to `private_data` is only needed for defaults; otherwise use
-the pointer directly. Configs can be set:
+the pointer directly.
 
-| block state                            | settable configs                           |
-|----------------------------------------|--------------------------------------------|
-| `preinit`, before the `preinit` hook   | all                                        |
-| `preinit` after the hook, `inactive`   | all except `CONFIG_ATTR_PREINIT` ones      |
-| `active`                               | none                                       |
+**Where a config is read decides when it can be set.** A block may
+keep the pointer from `init`, or state derived from it, until
+`cleanup`. libubx notes which configs the `init` hook looks up
+(`cfg_getptr_*`, `ubx_config_get_data`, and Lua `b:c(name)`, all via
+`ubx_config_get`) and refuses to set those while `inactive`:
 
-Configs may be resized in `preinit`, so re-retrieve pointer and length
-in `init`.
+| state      | settable                                                   |
+|------------|------------------------------------------------------------|
+| `preinit`  | all (`CONFIG_ATTR_PREINIT` ones only before `preinit`)     |
+| `inactive` | all that `init` did not look up                            |
+| `active`   | none                                                       |
 
-**init or start?** Read configs needed for initialization (e.g. a
-device file) in `init`, others in `start`. Reconfiguring the former
-takes `stop`, `cleanup`, `init`, `start`, the latter only `stop`,
-`start`.
+A refused set fails with `EWRONG_STATE`, or a Lua error. Blocks
+declare nothing; a config that `init` reads only on some paths is
+settable whenever that path was not taken. `loglevel` counts as read
+in `init` (libubx keeps `b->loglevel`). The record is cleared by
+`cleanup` and at the next `init`.
+
+- Configs settable while `inactive` have their min/max checked again
+  before `start`.
+- Read configs that may change while `inactive` in `start`, and
+  validate them there. Don't use a pointer from `start` after `stop`.
+- Reconfiguring a config read in `init` takes `stop`, `cleanup`, set,
+  `init`, `start`. Blocks usually remove the configs their `init`
+  created in `cleanup`, so set those again.
+- A config created by `init` and also read by it can't be set while
+  `inactive`. If `cleanup` removes it, `init` recreates it with the
+  default, so it can never take a new value: the block must read it in
+  `start` instead. If `cleanup` keeps it, cleanup first, as above.
+- Not seen: reads from threads that `init` starts, pointers to a
+  `ubx_config_t` kept from `preinit`, and walks of the config list
+  (`b->configs`, Lua `ubx.block_totab`). Read configs in the `init`
+  hook itself and pass values, not pointers, to threads. A set by
+  `init` on its own config counts as a read.
+- A config that shares its value with other configs (a node config
+  used by several blocks, via `ubx_config_assign`) can not be set, only
+  assigned a new value (see [usc](usc.md)). A value assigned from Lua
+  is shared with Lua until `ubx.data_release(d)` (or Lua's gc).
 
 ## Reading and writing ports
 

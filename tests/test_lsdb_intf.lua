@@ -455,7 +455,7 @@ function TestLsdbIntf:test_set_loglevel_active()
    assert_true(b.loglevel == ptr, "loglevel data moved")
    assert_equals(b.loglevel[0], 7)
 
-   assert_error_msg_contains("changing active block config not allowed",
+   assert_error_msg_contains("can not be set while the block is active",
       function() _proxy('SetConfig', "t1", "threshold", lsdb.tovariant(1.0)) end)
 end
 
@@ -480,6 +480,27 @@ function TestLsdbIntf:test_set_loglevel_active_set_inactive()
    _proxy('SwitchState', "t1", "active")
    assert_error_msg_contains("was not set before init",
       function() _proxy('SetConfig', "t1", "loglevel", lsdb.tovariant(7)) end)
+end
+
+-- a shared loglevel (node config) is not written in place either:
+-- it would change the loglevel of every block sharing it
+function TestLsdbIntf:test_set_loglevel_shared()
+   _nd, _lsdb_blk, _bus, _proxy, _pm_proxy = create_node("test_cfg_ll_shared")
+
+   local d = ubx.data_alloc(_nd, "int")
+   ubx.data_set(d, 6)
+   for _,bn in ipairs{ "t1", "t2" } do
+      _proxy('CreateBlock', "ubx/threshold", bn, {})
+      _proxy('SetConfig', bn, "threshold", lsdb.tovariant(5.0))
+      local b = ubx.block_get(_nd, bn)
+      assert_equals(ubx.config_assign(b:c("loglevel"), d), 0)
+   end
+   ubx.data_release(d)
+   _proxy('SwitchState', "t1", "active")
+
+   assert_error_msg_contains("shares its value with other configs",
+      function() _proxy('SetConfig', "t1", "loglevel", lsdb.tovariant(7)) end)
+   assert_equals(_proxy('GetConfig', "t2", "loglevel"), 6)
 end
 
 function TestLsdbIntf:test_set_loglevel_inactive()

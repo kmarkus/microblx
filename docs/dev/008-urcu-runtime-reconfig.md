@@ -118,7 +118,11 @@ Design
    connected, or a cblock that is still in a running chain, safe.
    Same for `ubx_block_cleanup()`.
 
-4. **Live configs** (opt-in, new attribute `CONFIG_ATTR_LIVE`):
+4. **Live configs** (opt-in, new attribute `CONFIG_ATTR_LIVE`; not
+   implemented. Since 2026-12, configs that `init` looked up are
+   only settable in state preinit, the others also while inactive,
+   none while active. `loglevel` stays the only value changed in place, by
+   lsdb-intf):
    - Writer: `ubx_config_set_live(c, d)` allocates a new `ubx_data_t`,
      copies `d`, `rcu_assign_pointer(c->value, new)`, `call_rcu()`
      drops the old one (respecting `refcnt`). Min/max are checked

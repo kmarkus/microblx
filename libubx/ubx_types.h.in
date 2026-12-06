@@ -262,12 +262,21 @@ typedef struct ubx_config {
  *			 prototype configs: a config created in preinit
  *			 could never be set.
  *
+ * @CONFIG_ATTR_INIT_READ: internal: the block's init hook looked this
+ *			   config up, so it can only be set in state
+ *			   preinit until cleanup. Set by libubx.
+ *
+ * @CONFIG_ATTR_INIT_ADDED: internal: created by the block's init
+ *			    hook
+ *
  * The first 8 bit are reserved, the others can be used freely.
  */
 enum {
 	CONFIG_ATTR_CLONED = 	1<<0,
 	CONFIG_ATTR_CHECKLATE = 1<<1,
 	CONFIG_ATTR_PREINIT =	1<<2,
+	CONFIG_ATTR_INIT_READ =	1<<5,
+	CONFIG_ATTR_INIT_ADDED = 1<<6,
 	/* ... */
 	CONFIG_ATTR_RESERVED =	1<<7,
 };
@@ -314,6 +323,7 @@ enum {
  * @configs: head ptr to double linked list of configurations
  * @block_state: current state in block life cycle FSM
  * @preinited: set once the preinit hook has run (and not yet preexit'ed)
+ * @in_init: set while the init hook runs
  * @prototype: pointer to prototype block (if any)
  * @nd: parent ubx_node
  * @loglevel: ptr to loglevel config (if it exists)
@@ -361,6 +371,7 @@ typedef struct ubx_block {
 	struct ubx_node *nd;
 
 	uint8_t preinited;
+	uint8_t in_init;
 
 	ubx_port_t *ports;
 	ubx_config_t *configs;

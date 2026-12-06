@@ -1,5 +1,6 @@
 local luaunit=require("luaunit")
 local bd=require("blockdiagram")
+local ubx=require("ubx")
 local ffi=require("ffi")
 
 local assert_equals = luaunit.assert_equals
@@ -67,22 +68,35 @@ function TestNodeCfgScalar:test_initial_node_conf_rampslope()
    end
 end
 
-function TestNodeCfgScalar:test_node_conf_change_rampstart()
-   local new_val = 997755
-   nd:b("ramp1"):c("start"):set(new_val)
+-- a node config value is shared: a set would change it under the
+-- other blocks, so it is refused in every state
+local function assert_set_refused(bname, cname, val)
+   local b = nd:b(bname)
+   assert_equals(ubx.block_tostate(b, 'preinit'), 0)
+   luaunit.assert_error_msg_contains("shares its value with other configs",
+				     ubx.set_config, b, cname, val)
+end
+
+function TestNodeCfgScalar:test_node_conf_set_refused()
+   assert_set_refused("ramp1", "start", 997755)
+   assert_set_refused("ramp3", "slope", 11223344)
    for i=1,3 do
-      local blkcfg = nd:b("ramp"..i):c("start"):tolua()
-      assert_equals(blkcfg, new_val, "ramp_start: nodecfg != blkconfig")
+      assert_equals(nd:b("ramp"..i):c("start"):tolua(), 10)
+      assert_equals(nd:b("ramp"..i):c("slope"):tolua(), 345)
    end
 end
 
-function TestNodeCfgScalar:test_node_conf_change_rampslope()
-   local new_val = 11223344
-   nd:b("ramp3"):c("slope"):set(new_val)
-   for i=1,3 do
-      local blkcfg = nd:b("ramp"..i):c("slope"):tolua()
-      assert_equals(blkcfg, new_val, "ramp_slope: nodecfg != blkconfig")
-   end
+-- assigning a new value is allowed and only changes that block
+function TestNodeCfgScalar:test_node_conf_reassign()
+   local b = nd:b("ramp2")
+   assert_equals(ubx.block_tostate(b, 'preinit'), 0)
+   local d = ubx.data_alloc(nd, "uint64_t", 1)
+   ubx.data_set(d, 7)
+   assert_equals(ubx.config_assign(b:c("start"), d), 0)
+   ubx.data_release(d)
+   assert_equals(b:c("start"):tolua(), 7)
+   assert_equals(nd:b("ramp1"):c("start"):tolua(), 10)
+   assert_equals(nd:b("ramp3"):c("start"):tolua(), 10)
 end
 
 TestNodeCfgStruct = {}
@@ -98,37 +112,42 @@ function TestNodeCfgStruct:test_initial_node_conf_struct()
    end
 end
 
-function TestNodeCfgStruct:test_node_conf_change_struct()
-   nd:b("rand2"):c("min_max_config"):set{min=29999, max=131313}
-
+-- refused also while inactive (random reads it in start), and for
+-- an array value that would resize it
+function TestNodeCfgStruct:test_node_conf_struct_set_refused()
+   local b = nd:b("rand2")
+   assert_equals(ubx.block_tostate(b, 'inactive'), 0)
+   luaunit.assert_error_msg_contains("shares its value with other configs",
+				     ubx.set_config, b, "min_max_config", {min=29999, max=131313})
+   luaunit.assert_error_msg_contains("shares its value with other configs",
+				     ubx.set_config, b, "min_max_config",
+				     { {min=1, max=11}, {min=2, max=22} })
    for i=1,3 do
       local blkcfg = nd:b("rand"..i):c("min_max_config"):tolua()
-      assert_equals(blkcfg.min, 29999, "rand cfg: nodecfg != blkconfig")
-      assert_equals(blkcfg.max, 131313, "rand cfg: nodecfg != blkconfig")
+      assert_equals(blkcfg.min, 222)
+      assert_equals(blkcfg.max, 333)
    end
 end
 
-TestNodeCfgArray = {}
-TestNodeCfgArray.setup = setup
-TestNodeCfgArray.teardown = teardown
+-- a node config used by a single block is not shared: settable
+TestNodeCfgSingle = {}
 
-function TestNodeCfgArray:test_array_change()
-   nd:b("rand2"):c("min_max_config"):set{
-      {min=1, max=11},
-      {min=2, max=22},
-      {min=3, max=33} }
-
-   for i=1,3 do
-      local blkcfg = nd:b("rand"..i):c("min_max_config"):tolua()
-      assert_equals(blkcfg[1].min, 1, "rand cfg: nodecfg != blkconfig")
-      assert_equals(blkcfg[1].max, 11, "rand cfg: nodecfg != blkconfig")
-
-      assert_equals(blkcfg[2].min, 2, "rand cfg: nodecfg != blkconfig")
-      assert_equals(blkcfg[2].max, 22, "rand cfg: nodecfg != blkconfig")
-
-      assert_equals(blkcfg[3].min, 3, "rand cfg: nodecfg != blkconfig")
-      assert_equals(blkcfg[3].max, 33, "rand cfg: nodecfg != blkconfig")
-   end
+function TestNodeCfgSingle:test_single_user_settable()
+   local sys = bd.system {
+      imports = { "stdtypes", "ramp" },
+      blocks = { { name="r", type="ubx/ramp" } },
+      node_configurations = { slope = { type="double", config=2 } },
+      configurations = {
+	 { name="r", config = { type_name="double", slope="&slope" } } },
+   }
+   local n = sys:launch{ nodename="TestNodeCfgSingle", nostart=true,
+			 loglevel=ffi.C.UBX_LOGLEVEL_WARN }
+   local b = n:b("r")
+   assert_equals(b:c("slope").value.refcnt, 0)
+   assert_equals(ubx.block_tostate(b, 'preinit'), 0)
+   ubx.set_config(b, "slope", 5)
+   assert_equals(b:c("slope"):tolua(), 5)
+   sys:pulldown(n)
 end
 
 if not _RUNNER then os.exit( luaunit.LuaUnit.run() ) end

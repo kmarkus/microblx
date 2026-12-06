@@ -205,7 +205,7 @@ int FUNCNAME(const ubx_block_t *b,					\
 	}								\
 									\
 	if (!cfg_settable(c)) {						\
-		ubx_err(b, "%s: config %s not settable in this state", __func__, cfg_name); \
+		ubx_err(b, "%s: config %s %s", __func__, cfg_name, cfg_settable_why(c)); \
 		return EWRONG_STATE;					\
 	}								\
 									\

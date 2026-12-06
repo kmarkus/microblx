@@ -78,19 +78,65 @@ static void *calloc_cl(size_t size)
 	return p;
 }
 
-/* configs can not be set while the block is active: blocks read them
- * in init/start and cache pointers to the data. A preinit config is
- * read once by the preinit hook, so setting it afterwards would
- * silently have no effect */
-int cfg_settable(const ubx_config_t *c)
+/* a config can only be set while setting it still takes effect: a
+ * preinit config before preinit, any other in state preinit, and in
+ * state inactive only if the init hook did not look it up. Blocks
+ * may keep pointers to the data from init, which a set would move.
+ * This alone gates ubx_config_assign, which replaces the value */
+static const char *cfg_state_why(const ubx_config_t *c)
 {
 	if (c->block == NULL)
-		return 1;
+		return NULL;
 
 	if (cfg_is_preinit(c) && c->block->preinited)
-		return 0;
+		return "is a preinit config, it can not be set after preinit";
 
-	return c->block->block_state != BLOCK_STATE_ACTIVE;
+	switch (c->block->block_state) {
+	case BLOCK_STATE_PREINIT:
+		return NULL;
+	case BLOCK_STATE_INACTIVE:
+		if (!(c->attrs & CONFIG_ATTR_INIT_READ))
+			return NULL;
+		if (c->attrs & CONFIG_ATTR_INIT_ADDED)
+			return "was created and read by init: cleanup first if the "
+				"block keeps it, else the block must read it in start";
+		return "was read by init, it can only be set in state preinit "
+			"(cleanup first; blocks usually remove the configs their init created)";
+	default:
+		return "can not be set while the block is active, stop it first";
+	}
+}
+
+/* a shared value (node config) would change under the other holders:
+ * only assign a new one */
+const char *cfg_settable_why(const ubx_config_t *c)
+{
+	if (c->value && c->value->refcnt > 0)
+		return "shares its value with other configs (node config), "
+			"it can not be set (assign a new value instead)";
+
+	return cfg_state_why(c);
+}
+
+int cfg_settable(const ubx_config_t *c)
+{
+	return cfg_settable_why(c) == NULL;
+}
+
+/* the block whose init hook runs in this thread: configs it looks up
+ * get CONFIG_ATTR_INIT_READ. b->in_init gates the TLS access, so
+ * lookups outside init cost nothing extra */
+static __thread const ubx_block_t *cur_init;
+
+/* forget what the last init read: at init and cleanup */
+static void init_reads_clear(ubx_block_t *b)
+{
+	ubx_config_t *c;
+
+	DL_FOREACH(b->configs, c)
+		c->attrs &= ~CONFIG_ATTR_INIT_READ;
+
+	b->loglevel = NULL;
 }
 
 
@@ -1128,25 +1174,22 @@ static void ubx_config_free(ubx_config_t *c)
 /**
  * ubx_config_assign - assign a ubx_data
  *
- * this will increment the ubx_data refcnt.
+ * this will increment the ubx_data refcnt. While the data is shared
+ * (refcnt > 0), the config can only be assigned again, not set.
  *
  * @param config
  * @param data ubx_data_t to assign
  *
  * @return 0 if OK, ETYPE_MISMATCH for mismatching types, EWRONG_STATE
- *         if the block is active or for a preinit config after preinit
+ *         if the block state does not allow it (see cfg_settable_why)
  */
 int ubx_config_assign(ubx_config_t *c, ubx_data_t *d)
 {
 	if (c->type != d->type)
 		return ETYPE_MISMATCH;
 
-	if (!cfg_settable(c)) {
-		if (cfg_is_preinit(c))
-			ubx_err(c->block, "config %s: preinit config, can not be set after preinit",
-				c->name);
-		else
-			ubx_err(c->block, "config %s: block is active", c->name);
+	if (cfg_state_why(c) != NULL) {
+		ubx_err(c->block, "config %s %s", c->name, cfg_state_why(c));
 		return EWRONG_STATE;
 	}
 
@@ -1769,12 +1812,25 @@ out:
  *
  * @return ubx_config_t pointer or NULL if not found.
  */
-ubx_config_t *ubx_config_get(const ubx_block_t *b, const char *name)
+/* lookup without marking: for libubx itself (add, rm) */
+static ubx_config_t *config_find(const ubx_block_t *b, const char *name)
 {
 	ubx_config_t *c = NULL;
 
+	DL_FOREACH(b->configs, c) {
+		if (strncmp(c->name, name, UBX_CONFIG_NAME_MAXLEN) == 0)
+			return c;
+	}
+
+	return NULL;
+}
+
+ubx_config_t *ubx_config_get(const ubx_block_t *b, const char *name)
+{
+	ubx_config_t *c;
+
 	if (b == NULL) {
-		ERR("port_get: block is NULL");
+		ERR("config_get: block is NULL");
 		return NULL;
 	}
 
@@ -1783,12 +1839,12 @@ ubx_config_t *ubx_config_get(const ubx_block_t *b, const char *name)
 		return NULL;
 	}
 
-	DL_FOREACH(b->configs, c) {
-		if (strncmp(c->name, name, UBX_CONFIG_NAME_MAXLEN) == 0)
-			return c;
-	}
+	c = config_find(b, name);
 
-	return NULL;
+	if (c != NULL && __builtin_expect(b->in_init, 0) && cur_init == b)
+		c->attrs |= CONFIG_ATTR_INIT_READ;
+
+	return c;
 }
 
 /**
@@ -1883,7 +1939,7 @@ static int __ubx_config_add(ubx_block_t *b,
 	int ret;
 	ubx_config_t *cnew;
 
-	if (ubx_config_get(b, name)) {
+	if (config_find(b, name)) {
 		ubx_err(b, "config_add: %s already exists", name);
 		ret = EENTEXISTS;
 		goto out;
@@ -1905,6 +1961,12 @@ static int __ubx_config_add(ubx_block_t *b,
 	}
 
 	strncpy((char*) cnew->name, name, UBX_CONFIG_NAME_MAXLEN);
+
+	/* internal bits are set by libubx only */
+	attrs &= ~(CONFIG_ATTR_INIT_READ | CONFIG_ATTR_INIT_ADDED);
+
+	if (b->in_init && cur_init == b && !(attrs & CONFIG_ATTR_CLONED))
+		attrs |= CONFIG_ATTR_INIT_ADDED;
 
 	cnew->min = min;
 	cnew->max = (max == 0 && min > 0) ? CONFIG_LEN_MAX : max;
@@ -2024,7 +2086,7 @@ int ubx_config_rm(ubx_block_t *b, const char *name)
 	if (b == NULL || name == NULL)
 		return EINVALID_ARG;
 
-	c = ubx_config_get(b, name);
+	c = config_find(b, name);
 
 	if (c == NULL) {
 		ubx_err(b, "ubx_config_rm: no config %s found", name);
@@ -2063,8 +2125,11 @@ static int check_minmax(const ubx_block_t *b, const int checklate)
 		if (c->min == 0 && c->max == 0)
 			continue;
 
-		if (((c->attrs & CONFIG_ATTR_CHECKLATE) != 0 && !checklate) ||
-		    ((c->attrs & CONFIG_ATTR_CHECKLATE) == 0 && checklate)) {
+		/* before init, and before start for CHECKLATE configs
+		 * and all that could be set while inactive */
+		if (checklate ? !(c->attrs & CONFIG_ATTR_CHECKLATE) &&
+		    (c->attrs & CONFIG_ATTR_INIT_READ)
+		    : (c->attrs & CONFIG_ATTR_CHECKLATE)) {
 			ubx_debug(b, "skipping checking of %s", c->name);
 			continue;
 		}
@@ -2409,20 +2474,19 @@ int ubx_block_preinit(ubx_block_t *b)
 int ubx_block_init(ubx_block_t *b)
 {
 	int ret;
+	const ubx_block_t *prev;
+	ubx_config_t *ll;
 
 	if (b == NULL) {
 		ret = EINVALID_BLOCK;
 		goto out;
 	}
 
-	ubx_debug(b, __func__);
-
-	/* check and use loglevel config */
-	if (ubx_config_get(b, "loglevel") == NULL ||
-	    cfg_getptr_int(b, "loglevel", &b->loglevel) <= 0)
-		b->loglevel = NULL;
-	else
-		ubx_debug(b, "found loglevel config");
+	if (b->in_init) {
+		ubx_err(b, "init: called from its own init hook");
+		ret = EWRONG_STATE;
+		goto out;
+	}
 
 	if (b->block_state != BLOCK_STATE_PREINIT) {
 		ubx_err(b, "init: not in state preinit (but %s)",
@@ -2431,29 +2495,52 @@ int ubx_block_init(ubx_block_t *b)
 		goto out;
 	}
 
+	/* also drops b->loglevel of a failed init before logging */
+	init_reads_clear(b);
+	ubx_debug(b, __func__);
+
 	/* ensure the preinit hook has run (no-op if already done) */
 	ret = ubx_block_preinit(b);
 	if (ret != 0)
 		goto out;
 
+	/* libubx reads loglevel for the block and keeps the pointer */
+	ll = ubx_config_get(b, "loglevel");
+	if (ll != NULL) {
+		ll->attrs |= CONFIG_ATTR_INIT_READ;
+		if (cfg_getptr_int(b, "loglevel", &b->loglevel) <= 0)
+			b->loglevel = NULL;
+		else
+			ubx_debug(b, "found loglevel config");
+	}
+
 	ret = check_minmax(b, 0);
 
 	if (ret < 0)
-		goto out;
+		goto out_clear;
 
 	if (b->init == NULL)
 		goto out_ok;
 
+	prev = cur_init;
+	cur_init = b;
+	b->in_init = 1;
 	ret = b->init(b);
+	b->in_init = 0;
+	cur_init = prev;
+
 	if (ret != 0) {
 		ubx_err(b, "init failed");
-		goto out;
+		goto out_clear;
 	}
 
  out_ok:
 	b->block_state = BLOCK_STATE_INACTIVE;
 	ret = 0;
+	goto out;
 
+ out_clear:
+	init_reads_clear(b);
  out:
 	return ret;
 }
@@ -2577,8 +2664,8 @@ int ubx_block_cleanup(ubx_block_t *b)
 	b->cleanup(b);
 
  out_ok:
-	/* init looks it up again, the config may change until then */
-	b->loglevel = NULL;
+	/* init reads them again, the configs may change until then */
+	init_reads_clear(b);
 	b->block_state = BLOCK_STATE_PREINIT;
 	ret = 0;
 

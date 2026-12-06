@@ -135,6 +135,10 @@ configurations = {
 
 Example: [`node_config_demo.usc`](../examples/usc/node_config_demo.usc).
 
+A block config that refers to a node configuration used by several
+blocks is read-only: a set would change the value under the other
+blocks. To change one, change the usc and launch again.
+
 ## Triggers
 
 A trigger is a block with `chainN` configs of type

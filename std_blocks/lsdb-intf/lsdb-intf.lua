@@ -226,20 +226,19 @@ local function set_config(vt, block, config, value)
       if b.loglevel == nil then
 	 lsdb.throw(err.FAILED, "loglevel of '%s' was not set before init", block)
       end
+      if c.value.refcnt > 0 then
+	 lsdb.throw(err.FAILED, "%s.loglevel shares its value with other configs (node config)", block)
+      end
       ubx.data_set(c.value, value, false)
       return
    end
 
-   if state == 'active' then
-      lsdb.throw(err.FAILED, "changing active block config not allowed")
+   local why = ubx.ubx.cfg_settable_why(c)
+   if why ~= nil then
+      lsdb.throw(err.FAILED, "%s.%s %s", block, config, ffi.string(why))
    end
 
-   -- before the resize, which would truncate the value
-   if ubx.ubx.cfg_settable(c) == 0 then
-      lsdb.throw(err.FAILED, "%s.%s is a preinit config, it can not be set after preinit",
-		 block, config)
-   end
-
+   -- config_set never shrinks (F58): truncate, then set
    ubx.data_resize(c.value, 1)
    ubx.config_set(c, value)
 end
