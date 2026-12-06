@@ -1002,6 +1002,10 @@ int ubx_data_resize(ubx_data_t *d, long newlen)
 	if (newlen < 0)
 		return EINVALID_ARG;
 
+	/* keep the data in place: blocks may hold pointers to it */
+	if (newlen == oldlen)
+		return 0;
+
 	/* realloc(p, 0) frees p but returns NULL, so handle this
 	 * explicitly to avoid leaving d->data dangling */
 	if (newlen == 0) {
