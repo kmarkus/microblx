@@ -1604,6 +1604,12 @@ int ubx_ports_connect(ubx_port_t *out_port, ubx_port_t *in_port, const ubx_block
 		return EINVALID_PORT;
 	}
 
+	if (out_port->out_type == NULL || in_port->in_type == NULL) {
+		logf_err(iblock->nd, "EINVALID_PORT_DIR: %s is not an out-port or %s not an in-port",
+			 out_port->name, in_port->name);
+		return EINVALID_PORT_DIR;
+	}
+
 	if (in_port->in_type != out_port->out_type) {
 		logf_err(iblock->nd, "ETYPE_MISMATCH: in: %s, out: %s",
 			 in_port->in_type->name, out_port->out_type->name);

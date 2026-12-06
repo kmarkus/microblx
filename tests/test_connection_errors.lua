@@ -193,4 +193,24 @@ function TestConnectionErrors:TestIblockMissingOp()
    lu.assert_true(n >= 0)
 end
 
+-- ports in the wrong direction are refused, also when the types
+-- differ (the mismatch log dereferenced the missing type)
+function TestConnectionErrors:TestPortsConnectWrongDir()
+   ni = ubx.node_create("TestPortsConnectWrongDir", { loglevel = ffi.C.UBX_LOGLEVEL_CRIT })
+   for _, m in ipairs{ "stdtypes", "lfrb", "saturation" } do
+      ubx.load_module(ni, m)
+   end
+   local s1 = ubx.block_create(ni, "ubx/saturation", "s1", {
+		       type_name = "double", lower_limits = -1, upper_limits = 1 })
+   local s2 = ubx.block_create(ni, "ubx/saturation", "s2", {
+		       type_name = "double", lower_limits = -1, upper_limits = 1 })
+   ubx.block_tostate(s1, 'inactive')
+   ubx.block_tostate(s2, 'inactive')
+   local ib = ubx.block_create(ni, "ubx/lfrb", "ib", { type_name = "double" })
+   ubx.block_tostate(ib, 'active')
+
+   lu.assert_equals(ubx.ubx.ubx_ports_connect(s1:p("in"), s2:p("in"), ib),
+		 ffi.C.EINVALID_PORT_DIR)
+end
+
 if not _RUNNER then os.exit(lu.LuaUnit.run()) end
