@@ -249,8 +249,9 @@ function TestConfigAttrs:test_set_replaces_value()
    lu.assert_error(ubx.data_set, a, { 5, 6, "x" }, true)
    assert_equals(ubx.data_tolua(a), { 9, 0, 8 })
 
-   -- beyond memory, and beyond long/size_t on every target
-   for _,i in ipairs{ 2^40, 2^62 } do
+   -- beyond long/size_t on every target. not 2^40: with memory
+   -- overcommit that allocation succeeds and the copy gets OOM killed
+   for _,i in ipairs{ 2^62, 2^63 } do
       lu.assert_error(ubx.data_set, a, { [i] = 3 }, true)
       assert_equals(ubx.data_tolua(a), { 9, 0, 8 })
    end
